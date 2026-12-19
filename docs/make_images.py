@@ -177,14 +177,24 @@ def seconds_bar(bmp, sec):
 
 # ===================== images =====================
 
+def clock_text(text):
+    """Same as putClockText() in main.cpp: centered, spacing 4 or less if needed."""
+    def width(sp):
+        return sum(FONT1.glyph(c).shape[1] for c in text) + sp * (len(text) - 1)
+    sp = 4
+    while sp > 1 and width(sp) > W:
+        sp -= 1
+    return (text, FONT1, max(0, (W - width(sp)) // 2), 0, sp)
+
+
 # 1. hero: clock view, exactly like loop() viewMode 0
-clock_bmp = seconds_bar(frame([("19:08", FONT1, 3, 0, 4)]), 42)
+clock_bmp = seconds_bar(frame([clock_text("19:08")]), 42)
 render_panel(encode(clock_bmp)).save(OUT / "sim-clock.png")
 
 # 2. views GIF (time with running seconds bar -> t -> h -> p)
 frames, durs = [], []
 for s in range(0, 60, 3):
-    frames.append(render_panel(encode(seconds_bar(frame([("12:34", FONT1, 3, 0, 4)]), s))))
+    frames.append(render_panel(encode(seconds_bar(frame([clock_text("12:34")]), s))))
     durs.append(120)
 durs[-1] = 600
 for txt in ["t23.45", "h41%", "p1013"]:

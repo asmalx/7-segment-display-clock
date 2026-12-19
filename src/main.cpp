@@ -59,6 +59,7 @@ uint8_t lastSecond = 0;
 uint8_t passed250millis = 0;
 
 void updateSecondsBar(tm t);
+void putClockText(const char *text);
 String timeStatus();
 
 void setup()
@@ -138,12 +139,12 @@ void loop()
       if (timeKeeper.isTimeKnown())
       {
         String text = fmt.formatTime(t);
-        displayDriver.putText(text.c_str(), &font1, 3, 0, 4);
+        putClockText(text.c_str());
         updateSecondsBar(t);
       }
       else
       {
-        displayDriver.putText("--:--", &font1, 3, 0, 4);
+        putClockText("--:--");
       }
     }
     // sensor values are NaN while unknown: never convert NaN to int
@@ -180,6 +181,18 @@ void loop()
   }
 
   delay(50);
+}
+
+// centered; the digits are proportional, so wide times ("00:00") get less spacing
+void putClockText(const char *text)
+{
+  const uint16_t displayWidth = displayDriver.displayPixelsWidth();
+  uint8_t spacing = 4;
+  while (spacing > 1 && SegmentDisplayDriver::textWidth(text, &font1, spacing) > displayWidth)
+    spacing--;
+  const uint16_t width = SegmentDisplayDriver::textWidth(text, &font1, spacing);
+  const uint8_t x = width < displayWidth ? (displayWidth - width) / 2 : 0;
+  displayDriver.putText(text, &font1, x, 0, spacing);
 }
 
 void updateSecondsBar(tm t)
