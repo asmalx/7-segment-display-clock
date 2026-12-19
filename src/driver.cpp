@@ -48,7 +48,6 @@ Encodes flat display pixels buffer into raw diplay array.
 */
 void SegmentDisplayDriver::encodeBitmap(uint8_t *inputBitmapFlat)
 {
-  noInterrupts();
   // iterate over digits rows and cols
   for (uint8_t i = 0; i < BLOCKS_VERTICAL * BLOCK_ROWS; i++)
   {
@@ -72,13 +71,10 @@ void SegmentDisplayDriver::encodeBitmap(uint8_t *inputBitmapFlat)
       this->rawBuffer[digitIndex] = encodedDigitValue;
     }
   }
-  // modify buffer
-  interrupts();
 }
 
 void SegmentDisplayDriver::configure()
 {
-  noInterrupts();
   // initialize all microchips with all commands
   for (uint8_t i = 0; i < 5; i++)
   {
@@ -88,20 +84,17 @@ void SegmentDisplayDriver::configure()
       driver->sendData(initCommands[i][0], initCommands[i][1]);
 
     driver->endData();
-    interrupts();
-  };
+  }
 }
 
 void SegmentDisplayDriver::setBrightness(uint8_t brighntess)
 {
-  noInterrupts();
   driver->beginData();
 
   for (uint8_t j = 0; j < CHIPS_COUNT; j++)
     driver->sendData(0x0A, brighntess);
 
   driver->endData();
-  interrupts();
 }
 
 void SegmentDisplayDriver::clear()
@@ -112,7 +105,6 @@ void SegmentDisplayDriver::clear()
 
 void SegmentDisplayDriver::update()
 {
-  noInterrupts();
   // for each digit adress k and for each chip i:
   for (uint8_t k = 0; k < 8; k++)
   {
@@ -122,7 +114,6 @@ void SegmentDisplayDriver::update()
 
     driver->endData();
   }
-  interrupts();
 }
 
 // puts a text  (i,j) - start pos row, col
@@ -132,7 +123,7 @@ void SegmentDisplayDriver::putText(char *str, IFont *font, uint8_t xPos, uint8_t
   uint8_t idx = 0;
   uint16_t xShift = 0;
   // TODO: || xShift > displayWidth
-  while (str[idx] != '\0' && str[idx] != NULL)
+  while (str[idx] != '\0')
   {
     font->drawSymbol(str[idx], xPos + xShift, yPos, pixelsWidth - 1, pixelsHeight - 1, bitmapBuffer);
     xShift += font->getSymbolWidth(str[idx]) + spacingPixels;
