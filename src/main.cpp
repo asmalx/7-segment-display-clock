@@ -146,24 +146,28 @@ void loop()
         displayDriver.putText("--:--", &font1, 3, 0, 4);
       }
     }
+    // sensor values are NaN while unknown: never convert NaN to int
     if (viewMode == 1)
     {
+      float v = sensor.getTemperature();
       String text = "t";
-      text += sensor.getTemperature();
-      displayDriver.putText((char *)(text.c_str()), &font2, 0, 0, 3);
+      text += isnan(v) ? String("--") : String(v);
+      displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
     }
     if (viewMode == 2)
     {
+      float v = sensor.getHumidity();
       String text = "h";
-      text += int(sensor.getHumidity());
+      text += isnan(v) ? String("--") : String(lroundf(v));
       text += "%";
-      displayDriver.putText((char *)(text.c_str()), &font2, 0, 0, 3);
+      displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
     }
     if (viewMode == 3)
     {
+      float v = sensor.getPressure();
       String text = "p";
-      text += int(sensor.getPressure());
-      displayDriver.putText((char *)(text.c_str()), &font2, 0, 0, 3);
+      text += isnan(v) ? String("--") : String(lroundf(v));
+      displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
     }
 
     displayDriver.update();
