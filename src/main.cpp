@@ -11,6 +11,14 @@
 #include "climateSensor.h"
 
 #include "clock.h"
+#include "ntp-time-source.h"
+#include "rtc-store.h"
+#include "time-keeper.h"
+
+// POSIX TZ rule: Eastern European Time with daylight saving time.
+// Examples: "CET-1CEST,M3.5.0,M10.5.0/3" (Central Europe), "GMT0BST,M3.5.0/1,M10.5.0" (UK)
+static const char *TIME_ZONE = "EET-2EEST,M3.5.0/3,M10.5.0/4";
+static const char *NTP_SERVER = "pool.ntp.org";
 
 Font font1 = Font(fontBitmap1, fontOffsets1, 33);
 Font font2 = Font(fontBitmap2, fontOffsets2, 33);
@@ -28,6 +36,8 @@ ApplicationConfig config;
 EthernetClient client(config, logger);
 DataFormatter fmt;
 HardwareClock clk;
+NtpTimeSource ntp;
+TimeKeeper timeKeeper(clk, ntp);
 
 EnvSensorAHT20BMP280 sensor;
 
@@ -44,14 +54,12 @@ volatile uint8_t viewMode = 0;
 volatile uint8_t viewSecoonds = 0;
 uint8_t viewLimits[4] = {60, 10, 10, 5};
 
-uint8_t lastHour = 0;
 uint8_t lastSecond = 0;
-
-int lastTimeSync = 10000;
 
 uint8_t passed250millis = 0;
 
 void updateSecondsBar(tm t);
+String timeStatus();
 
 void setup()
 {
@@ -68,22 +76,23 @@ void setup()
 
   logger.initialize(Serial);
 
-  config.initialize();
-  clk.initialize();
+  // local time rule for the display, also before the first NTP sync
+  setenv("TZ", TIME_ZONE, 1);
+  tzset();
 
+  clk.initialize();
+  TimeSnapshot snapshot;
+  if (loadTimeSnapshot(snapshot) && timeKeeper.restore(snapshot))
+    logger.info("Time restored after reset");
+  else
+    logger.warn("Time unknown until the first NTP sync");
+
+  config.initialize();
+  client.setTimeStatusProvider(timeStatus);
   client.initialize();
 
-  tm preciseTime;
-
-  hi = ".../t";
-  displayDriver.putText((char *)(hi.c_str()), &font1, 0, 0, 4);
-
-
-  clk.correctTime(preciseTime);
-
-  String hhmm = "precise time:";
-  hhmm += fmt.formatTime(preciseTime);
-  logger.warn(hhmm.c_str());
+  // non-blocking: the SDK syncs in the background when Wi-Fi is up
+  ntp.begin(TIME_ZONE, NTP_SERVER);
 
   sensor.initialize();
 }
@@ -95,6 +104,14 @@ void loop()
 
   client.loop();
 
+  // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
+  if (timeKeeper.loop(millis()))
+  {
+    String msg = "NTP: time synced, ";
+    msg += fmt.formatTime(clk.getTime());
+    logger.info(msg.c_str());
+  }
+
   tm t = clk.getTime();
   uint8_t pass = clk.event250millis();
 
@@ -104,6 +121,10 @@ void loop()
     sensor.update();
     lastSecond = t.tm_sec;
     viewSecoonds++;
+
+    // keep the time over software resets
+    if (timeKeeper.isTimeKnown())
+      saveTimeSnapshot(timeKeeper.snapshot());
   }
 
   // every 250milis
@@ -114,9 +135,16 @@ void loop()
 
     if (viewMode == 0)
     {
-      String text = fmt.formatTime(t);
-      displayDriver.putText((char *)(text.c_str()), &font1, 3, 0, 4);
-      updateSecondsBar(t);
+      if (timeKeeper.isTimeKnown())
+      {
+        String text = fmt.formatTime(t);
+        displayDriver.putText(text.c_str(), &font1, 3, 0, 4);
+        updateSecondsBar(t);
+      }
+      else
+      {
+        displayDriver.putText("--:--", &font1, 3, 0, 4);
+      }
     }
     if (viewMode == 1)
     {
@@ -147,38 +175,6 @@ void loop()
     viewSecoonds = 0;
   }
 
-  // every 10 mins if not synced
-  if (t.tm_min % 10 == 0 && lastTimeSync >= 24)
-  {
-    tm preciseTime;
-    if (client.fetchTime(preciseTime))
-    {
-      lastTimeSync = 0;
-      clk.correctTime(preciseTime);
-
-      String hhmm = "precise time:";
-      char sep;
-      if (t.tm_sec % 2 == 1)
-        sep = ':';
-      else
-        sep = ';';
-      hhmm += fmt.formatTime(preciseTime, sep);
-      logger.warn(hhmm.c_str());
-    }
-    else
-    {
-      String s = "Failed to fetch precise time, haven't synced for " + lastTimeSync;
-      s += "hours.";
-      logger.error(s.c_str());
-    }
-  }
-  // every hour
-  if (lastHour != t.tm_hour)
-  {
-    lastHour = t.tm_hour;
-    lastHour += 1;
-  }
-
   delay(50);
 }
 
@@ -192,4 +188,36 @@ void updateSecondsBar(tm t)
     filled -= 1.0;
     i++;
   }
+}
+
+String timeStatus()
+{
+  String out = "Time: ";
+  out += timeKeeper.isTimeKnown() ? fmt.formatTime(clk.getTime()) : String("unknown");
+  out += "\nTime source: ";
+  switch (timeKeeper.state())
+  {
+  case TimeKeeper::State::Synced:
+    out += "NTP";
+    break;
+  case TimeKeeper::State::Restored:
+    out += "restored after reset, not synced yet";
+    break;
+  default:
+    out += "none (no NTP sync since power-on)";
+  }
+  out += "\nLast NTP sync: ";
+  if (timeKeeper.hasSynced())
+  {
+    out += timeKeeper.secondsSinceSync(millis()) / 60;
+    out += " min ago";
+  }
+  else
+  {
+    out += "never";
+  }
+  out += "\nRejected NTP results: ";
+  out += timeKeeper.rejectedSamples();
+  out += "\n";
+  return out;
 }

@@ -11,14 +11,6 @@ HardwareClock::HardwareClock() {
 // -------------------------------------------------------------
 
 void HardwareClock::initialize() {
-    tm empty = {};
-    begin(empty);
-}
-
-// -------------------------------------------------------------
-
-void HardwareClock::begin(const tm& initialTime) {
-    epoch = mktime(const_cast<tm*>(&initialTime));
     flag250 = 0;
 
 #if defined(ESP8266)
@@ -62,18 +54,7 @@ void HardwareClock::onTickISR()
 // -------------------------------------------------------------
 
 tm HardwareClock::getTime() {
-    time_t copy;
-
-#if defined(ESP32)
-    portENTER_CRITICAL(&mux);
-    copy = epoch;
-    portEXIT_CRITICAL(&mux);
-#else
-    noInterrupts();
-    copy = epoch;
-    interrupts();
-#endif
-
+    time_t copy = getEpoch();
     tm t;
     localtime_r(&copy, &t);
     return t;
@@ -97,16 +78,32 @@ uint8_t HardwareClock::event250millis() {
 
 // -------------------------------------------------------------
 
-void HardwareClock::correctTime(const tm& t) {
-    time_t newEpoch = mktime(const_cast<tm*>(&t));
-
+time_t HardwareClock::getEpoch() {
+    time_t copy;
 #if defined(ESP32)
     portENTER_CRITICAL(&mux);
-    epoch = newEpoch;
+    copy = epoch;
     portEXIT_CRITICAL(&mux);
 #else
     noInterrupts();
-    epoch = newEpoch;
+    copy = epoch;
+    interrupts();
+#endif
+    return copy;
+}
+
+// -------------------------------------------------------------
+
+void HardwareClock::setEpoch(time_t utc) {
+#if defined(ESP32)
+    portENTER_CRITICAL(&mux);
+    epoch = utc;
+    flag250 = 0;
+    portEXIT_CRITICAL(&mux);
+#else
+    noInterrupts();
+    epoch = utc;
+    flag250 = 0;
     interrupts();
 #endif
 }
