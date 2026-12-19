@@ -60,6 +60,7 @@ void setup()
 
   String hi = "WiFi";
   Serial.println("Hello, starting init...");
+  displayDriver.begin();
   displayDriver.clear();
   displayDriver.putText((char *)(hi.c_str()), &font2, 0, 0, 4);
 
@@ -108,8 +109,6 @@ void loop()
   // every 250milis
   if (passed250millis != pass)
   {
-    displayDriver.configure();
-
     passed250millis = pass;
     displayDriver.clear();
 

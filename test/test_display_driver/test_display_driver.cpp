@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -105,12 +106,13 @@ protected:
     void SetUp() override
     {
         spi = new RecordingMax7219;
-        display = new SegmentDisplayDriver(spi); // takes ownership of spi
+        display = new SegmentDisplayDriver(spi);
     }
 
     void TearDown() override
     {
         delete display;
+        delete spi; // the display does not own the chip driver
     }
 
     // access to private members (the fixture is a friend of the driver)
@@ -122,7 +124,45 @@ protected:
         return std::vector<int>(display->rawBuffer, display->rawBuffer + DIGITS_COUNT);
     }
 
-    uint8_t digit(uint8_t row, uint8_t col) { return raw(rawIndex(row, col)); }
+    uint8_t digit(uint8_t row, uint8_t col)
+    {
+        display->flush();
+        return raw(rawIndex(row, col));
+    }
+
+    std::vector<int> frame()
+    {
+        display->flush();
+        return rawBuffer();
+    }
+
+    static constexpr size_t CONFIG_BURSTS = 5;
+    static constexpr size_t FRAME_BURSTS = CONFIG_BURSTS + 8;
+
+    // the 5 control register bursts sent with every frame
+    static std::vector<Command> configCommands(uint8_t intensity)
+    {
+        return {
+            cmd(0x0F, 0x00),      // display test off
+            cmd(0x09, 0x00),      // no decode
+            cmd(0x0A, intensity), // intensity
+            cmd(0x0B, 0x07),      // scan limit: all digits
+            cmd(0x0C, 0x01),      // normal operation
+        };
+    }
+
+    // every burst [first, first + expected.size()) sends expected[i] to all chips
+    void expectConfigBursts(size_t first, uint8_t intensity)
+    {
+        const std::vector<Command> expected = configCommands(intensity);
+        ASSERT_GE(spi->bursts.size(), first + expected.size());
+        for (size_t i = 0; i < expected.size(); i++)
+        {
+            ASSERT_EQ(spi->bursts[first + i].size(), (size_t)CHIPS_COUNT) << "register " << i;
+            for (const Command &c : spi->bursts[first + i])
+                EXPECT_EQ(c, expected[i]);
+        }
+    }
 };
 
 /*
@@ -131,31 +171,28 @@ protected:
 ===================================================================
 */
 
-TEST_F(SegmentDisplayDriverTest, constructorConnectsAndConfiguresAllChips)
+TEST_F(SegmentDisplayDriverTest, constructorDoesNotTouchTheHardware)
 {
+    // global objects are constructed before the SPI bus is ready
+    EXPECT_EQ(spi->connects, 0);
+    EXPECT_TRUE(spi->bursts.empty());
+}
+
+TEST_F(SegmentDisplayDriverTest, beginConnectsConfiguresAndSendsEmptyFrame)
+{
+    display->begin();
+
     EXPECT_EQ(spi->connects, 1);
-
-    const std::vector<Command> expected = {
-        cmd(0x0F, 0x00), // display test off
-        cmd(0x09, 0x00), // no decode
-        cmd(0x0A, 0x00), // intensity
-        cmd(0x0B, 0x07), // scan limit: all digits
-        cmd(0x0C, 0x01), // normal operation
-    };
-
-    ASSERT_EQ(spi->bursts.size(), expected.size());
-    for (size_t i = 0; i < expected.size(); i++)
-    {
-        ASSERT_EQ(spi->bursts[i].size(), (size_t)CHIPS_COUNT) << "register " << i;
-        for (const Command &c : spi->bursts[i])
-            EXPECT_EQ(c, expected[i]);
-    }
+    ASSERT_EQ(spi->bursts.size(), FRAME_BURSTS);
+    expectConfigBursts(0, 0);
+    for (size_t k = 0; k < 8; k++)
+        for (const Command &c : spi->bursts[CONFIG_BURSTS + k])
+            EXPECT_EQ(c, cmd(k + 1, 0));
     EXPECT_FALSE(spi->inBurst);
 }
 
 TEST_F(SegmentDisplayDriverTest, setBrightnessWritesIntensityToAllChipsInOneBurst)
 {
-    spi->bursts.clear();
     display->setBrightness(5);
 
     ASSERT_EQ(spi->bursts.size(), 1u);
@@ -164,23 +201,46 @@ TEST_F(SegmentDisplayDriverTest, setBrightnessWritesIntensityToAllChipsInOneBurs
         EXPECT_EQ(c, cmd(0x0A, 5));
 }
 
+TEST_F(SegmentDisplayDriverTest, brightnessIsKeptForLaterFrames)
+{
+    display->setBrightness(9);
+    spi->bursts.clear();
+
+    display->update();
+    expectConfigBursts(0, 9);
+    EXPECT_EQ(display->getBrightness(), 9);
+}
+
+TEST_F(SegmentDisplayDriverTest, brightnessIsLimitedToMaximum)
+{
+    display->setBrightness(200);
+    EXPECT_EQ(display->getBrightness(), 15);
+    EXPECT_EQ(spi->bursts[0][0], cmd(0x0A, 15));
+}
+
 /*
 ===================================================================
                         Frame output
 ===================================================================
 */
 
-TEST_F(SegmentDisplayDriverTest, updateSendsEightDigitRegistersToEveryChip)
+TEST_F(SegmentDisplayDriverTest, everyFrameRewritesControlRegistersBeforeDigits)
 {
-    spi->bursts.clear();
-    display->update();
-
-    ASSERT_EQ(spi->bursts.size(), 8u);
-    for (uint8_t k = 0; k < 8; k++)
+    // a chip with a corrupted register (noise on the chain) is repaired
+    // by the next frame
+    for (int frameNo = 0; frameNo < 3; frameNo++)
     {
-        ASSERT_EQ(spi->bursts[k].size(), (size_t)CHIPS_COUNT);
-        for (const Command &c : spi->bursts[k])
-            EXPECT_EQ(c, cmd(k + 1, 0)) << "digit register " << (int)k;
+        spi->bursts.clear();
+        display->update();
+
+        ASSERT_EQ(spi->bursts.size(), FRAME_BURSTS);
+        expectConfigBursts(0, 0);
+        for (uint8_t k = 0; k < 8; k++)
+        {
+            ASSERT_EQ(spi->bursts[CONFIG_BURSTS + k].size(), (size_t)CHIPS_COUNT);
+            for (const Command &c : spi->bursts[CONFIG_BURSTS + k])
+                EXPECT_EQ(c, cmd(k + 1, 0)) << "digit register " << (int)k;
+        }
     }
 }
 
@@ -188,24 +248,32 @@ TEST_F(SegmentDisplayDriverTest, updateSendsChipDataInBufferOrder)
 {
     // first byte of a burst goes to the last chip of the chain: rawBuffer[0..7]
     display->putDigit(0xAA, 5, 31); // raw index 15 -> chip 1, digit 7
-    spi->bursts.clear();
     display->update();
 
-    const Burst &digit8 = spi->bursts[7];
+    const Burst &digit8 = spi->bursts[CONFIG_BURSTS + 7];
     EXPECT_EQ(digit8[1], cmd(8, 0xAA));
     EXPECT_EQ(digit8[0].second, 0);
+}
+
+TEST_F(SegmentDisplayDriverTest, drawingDoesNotSendAnything)
+{
+    SolidFont font(4, 6);
+    display->setPixel(3, 3, true);
+    display->putDigit(0x01, 0, 0);
+    display->putText("AB", &font, 0, 0, 1);
+
+    EXPECT_TRUE(spi->bursts.empty());
 }
 
 TEST_F(SegmentDisplayDriverTest, clearEmptiesBuffersWithoutSpiTraffic)
 {
     display->putDigit(0xFF, 0, 0);
     display->setPixel(10, 10, true);
-    spi->bursts.clear();
 
     display->clear();
 
     EXPECT_TRUE(spi->bursts.empty());
-    EXPECT_EQ(rawBuffer(), std::vector<int>(DIGITS_COUNT, 0));
+    EXPECT_EQ(frame(), std::vector<int>(DIGITS_COUNT, 0));
 }
 
 /*
@@ -229,7 +297,7 @@ TEST_F(SegmentDisplayDriverTest, putDigitMethodTest)
     expected[184] = 69;
     expected[15] = 234;
 
-    EXPECT_EQ(rawBuffer(), expected);
+    EXPECT_EQ(frame(), expected);
 }
 
 TEST_F(SegmentDisplayDriverTest, everyDigitPositionHasItsOwnBufferIndex)
@@ -300,7 +368,7 @@ TEST_F(SegmentDisplayDriverTest, pixelsWithoutSegmentAreIgnored)
     for (const auto &p : dead)
         display->setPixel(p[0], p[1], true);
 
-    EXPECT_EQ(rawBuffer(), std::vector<int>(DIGITS_COUNT, 0));
+    EXPECT_EQ(frame(), std::vector<int>(DIGITS_COUNT, 0));
 }
 
 TEST_F(SegmentDisplayDriverTest, pixelsMapToTheirDigit)
@@ -320,11 +388,49 @@ TEST_F(SegmentDisplayDriverTest, setPixelFalseClearsSegment)
     EXPECT_EQ(digit(0, 0), SEG_D);
 }
 
+TEST_F(SegmentDisplayDriverTest, setPixelOutsideTheDisplayIsIgnored)
+{
+    display->setPixel(WIDTH, 0, true);
+    display->setPixel(0, ROWS * PIXELS_ROWS, true);
+    display->setPixel(255, 255, true);
+
+    EXPECT_EQ(frame(), std::vector<int>(DIGITS_COUNT, 0));
+}
+
+TEST_F(SegmentDisplayDriverTest, putDigitIsKeptWhenTheBitmapChanges)
+{
+    display->putDigit(SEG_DP, 0, 0);
+    display->setPixel(1, 0, true); // segment a of the same digit
+    EXPECT_EQ(digit(0, 0), SEG_DP | SEG_A);
+
+    display->setPixel(1, 0, false);
+    EXPECT_EQ(digit(0, 0), SEG_DP);
+}
+
+TEST_F(SegmentDisplayDriverTest, clearRemovesPutDigit)
+{
+    display->putDigit(0xFF, 2, 2);
+    display->clear();
+    EXPECT_EQ(digit(2, 2), 0);
+}
+
+TEST_F(SegmentDisplayDriverTest, putTextStopsAtTheRightEdge)
+{
+    // 36 glyphs from x = 120 reach x = 256, which wrapped to x = 0 before
+    SolidFont font(4, 6);
+    const std::string text(36, 'A');
+    display->putText(text.c_str(), &font, 120, 0, 0);
+
+    EXPECT_EQ(digit(0, 30), 0xFF);
+    EXPECT_EQ(digit(0, 31), 0xFF);
+    for (uint8_t c = 0; c < 30; c++)
+        EXPECT_EQ(digit(0, c), 0) << "col " << (int)c;
+}
+
 TEST_F(SegmentDisplayDriverTest, putTextFillsAllSegmentsUnderGlyph)
 {
     SolidFont font(8, 12); // covers 2 x 2 digits
-    char text[] = "A";
-    display->putText(text, &font, 0, 0, 0);
+    display->putText("A", &font, 0, 0, 0);
 
     for (uint8_t r = 0; r < ROWS; r++)
         for (uint8_t c = 0; c < COLS; c++)
@@ -334,8 +440,7 @@ TEST_F(SegmentDisplayDriverTest, putTextFillsAllSegmentsUnderGlyph)
 TEST_F(SegmentDisplayDriverTest, putTextAdvancesByWidthPlusSpacing)
 {
     SolidFont font(4, 6); // one digit per glyph
-    char text[] = "AB";
-    display->putText(text, &font, 0, 0, 4); // second glyph starts at x = 8 -> digit col 2
+    display->putText("AB", &font, 0, 0, 4); // second glyph starts at x = 8 -> digit col 2
 
     EXPECT_EQ(digit(0, 0), 0xFF);
     EXPECT_EQ(digit(0, 1), 0x00);
@@ -346,6 +451,7 @@ TEST_F(SegmentDisplayDriverTest, displaySizeAccessors)
 {
     EXPECT_EQ(display->displayPixelsWidth(), WIDTH);
     EXPECT_EQ(display->displayDigitsWidth(), COLS);
+    EXPECT_EQ(display->displayPixelsHeight(), ROWS * PIXELS_ROWS);
 }
 
 int main(int argc, char **argv)

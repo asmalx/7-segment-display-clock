@@ -2,18 +2,15 @@
 
 SegmentDisplayDriver::SegmentDisplayDriver(IMax7219Driver *max7219driver) : driver(max7219driver)
 {
-
-  // Initialize the array to zero
   memset(bitmapBuffer, 0, sizeof(bitmapBuffer));
+  memset(digitOverlay, 0, sizeof(digitOverlay));
   memset(rawBuffer, 0, sizeof(rawBuffer));
-
-  driver->connect();
-  configure();
 }
 
-SegmentDisplayDriver::~SegmentDisplayDriver()
+void SegmentDisplayDriver::begin()
 {
-  delete driver;
+  driver->connect();
+  update();
 }
 
 /*
@@ -53,7 +50,6 @@ void SegmentDisplayDriver::encodeBitmap(uint8_t *inputBitmapFlat)
   {
     for (uint8_t j = 0; j < BLOCKS_HORIZONTAL * BLOCK_COLS; j++)
     {
-
       uint8_t digitIndex = this->encodeDigitPos(i, j);
       uint8_t encodedDigitValue = 0;
 
@@ -62,88 +58,100 @@ void SegmentDisplayDriver::encodeBitmap(uint8_t *inputBitmapFlat)
       {
         for (uint8_t y = 0; y < PIXELS_COLS; y++)
         {
-
           uint8_t pxl = inputBitmapFlat[j * PIXELS_COLS + y + (i * PIXELS_ROWS + x) * PIXELS_COLS * BLOCKS_HORIZONTAL * BLOCK_COLS];
           if (pxl > 0)
             encodedDigitValue |= this->valueForPixelLookup[x][y];
         }
       }
-      this->rawBuffer[digitIndex] = encodedDigitValue;
+      this->rawBuffer[digitIndex] = encodedDigitValue | digitOverlay[digitIndex];
     }
   }
 }
 
-void SegmentDisplayDriver::configure()
+void SegmentDisplayDriver::flush()
 {
-  // initialize all microchips with all commands
-  for (uint8_t i = 0; i < 5; i++)
-  {
-    driver->beginData();
-
-    for (uint8_t j = 0; j < CHIPS_COUNT; j++)
-      driver->sendData(initCommands[i][0], initCommands[i][1]);
-
-    driver->endData();
-  }
+  if (!dirty)
+    return;
+  encodeBitmap(bitmapBuffer);
+  dirty = false;
 }
 
-void SegmentDisplayDriver::setBrightness(uint8_t brighntess)
+void SegmentDisplayDriver::sendToAllChips(uint8_t address, uint8_t value)
 {
   driver->beginData();
-
   for (uint8_t j = 0; j < CHIPS_COUNT; j++)
-    driver->sendData(0x0A, brighntess);
-
+    driver->sendData(address, value);
   driver->endData();
+}
+
+void SegmentDisplayDriver::configure()
+{
+  sendToAllChips(MAX7219_REG_DISPLAY_TEST, 0x00); // test mode off
+  sendToAllChips(MAX7219_REG_DECODE_MODE, 0x00);  // raw segments, no BCD decode
+  sendToAllChips(MAX7219_REG_INTENSITY, brightness);
+  sendToAllChips(MAX7219_REG_SCAN_LIMIT, 0x07);   // scan all 8 digits
+  sendToAllChips(MAX7219_REG_SHUTDOWN, 0x01);     // normal operation
+}
+
+void SegmentDisplayDriver::setBrightness(uint8_t level)
+{
+  if (level > MAX7219_MAX_INTENSITY)
+    level = MAX7219_MAX_INTENSITY;
+  brightness = level;
+  sendToAllChips(MAX7219_REG_INTENSITY, brightness);
 }
 
 void SegmentDisplayDriver::clear()
 {
-  memset(rawBuffer, 0, sizeof(rawBuffer));
   memset(bitmapBuffer, 0, sizeof(bitmapBuffer));
+  memset(digitOverlay, 0, sizeof(digitOverlay));
+  memset(rawBuffer, 0, sizeof(rawBuffer));
+  dirty = false;
 }
 
 void SegmentDisplayDriver::update()
 {
-  // for each digit adress k and for each chip i:
+  flush();
+  configure();
+
+  // for each digit address k and for each chip i:
   for (uint8_t k = 0; k < 8; k++)
   {
     driver->beginData();
     for (uint8_t i = 0; i < CHIPS_COUNT; i++)
-      driver->sendData(k + 1, *(rawBuffer + i * 8 + k));
-
+      driver->sendData(MAX7219_REG_DIGIT0 + k, rawBuffer[i * 8 + k]);
     driver->endData();
   }
 }
 
-// puts a text  (i,j) - start pos row, col
-// bool putText(char* text, Font font, uint8_t iPos, uint8_t jPos, uint8_t* displayEncodedFlatBuffer);
-void SegmentDisplayDriver::putText(char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels = 2)
+// puts a text, (xPos, yPos) - top left corner in pixels
+void SegmentDisplayDriver::putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels)
 {
-  uint8_t idx = 0;
-  uint16_t xShift = 0;
-  // TODO: || xShift > displayWidth
-  while (str[idx] != '\0')
+  uint16_t x = xPos;
+  for (uint8_t idx = 0; str[idx] != '\0'; idx++)
   {
-    font->drawSymbol(str[idx], xPos + xShift, yPos, pixelsWidth - 1, pixelsHeight - 1, bitmapBuffer);
-    xShift += font->getSymbolWidth(str[idx]) + spacingPixels;
-    idx++;
-  };
-  encodeBitmap(bitmapBuffer);
+    if (x >= pixelsWidth || yPos >= pixelsHeight)
+      break; // the rest of the text is outside the display
+    font->drawSymbol(str[idx], (uint8_t)x, yPos, pixelsWidth - 1, pixelsHeight - 1, bitmapBuffer);
+    x += font->getSymbolWidth(str[idx]) + spacingPixels;
+  }
+  dirty = true;
 }
 
 // sets 7-segment digit at pos
 void SegmentDisplayDriver::putDigit(uint8_t digitValue, uint8_t iPos, uint8_t jPos)
 {
   if (iPos < BLOCK_ROWS * BLOCKS_VERTICAL && jPos < BLOCK_COLS * BLOCKS_HORIZONTAL)
-    rawBuffer[encodeDigitPos(iPos, jPos)] |= digitValue; // TODO: add MODE
+  {
+    digitOverlay[encodeDigitPos(iPos, jPos)] |= digitValue; // TODO: add MODE
+    dirty = true;
+  }
 }
 
 void SegmentDisplayDriver::setPixel(uint8_t xPos, uint8_t yPos, bool set)
 {
-  if (set)
-    bitmapBuffer[xPos + pixelsWidth * yPos] = 1;
-  else
-    bitmapBuffer[xPos + pixelsWidth * yPos] = 0;
-  encodeBitmap(bitmapBuffer);
+  if (xPos >= pixelsWidth || yPos >= pixelsHeight)
+    return;
+  bitmapBuffer[xPos + pixelsWidth * yPos] = set ? 1 : 0;
+  dirty = true;
 }
