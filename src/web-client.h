@@ -58,6 +58,17 @@ private:
 
     // setup AP is running while the stored network is retried
     bool apWithStaRetry = false;
+    bool staRetryActive = false;
+    uint32_t staRetryChangedMs = 0;
+    bool staMode = false;
+
+    // The station scans all channels while it searches the network, and the
+    // AP shares the radio: phones on the setup AP drop. So the station tries
+    // only in short windows, and never while a phone is on the setup AP.
+    static const uint32_t STA_RETRY_WINDOW_MS = 15000;
+    static const uint32_t STA_RETRY_PAUSE_MS = 120000;
+
+    void retryStoredNetwork();
     void setupAPHandlers();  // /, /setup
     void setupSTAHandlers(); // /status, /configure, /
 

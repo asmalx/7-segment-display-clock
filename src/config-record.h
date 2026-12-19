@@ -12,7 +12,7 @@ starts the Wi-Fi setup instead of reading garbage as a network name.
 */
 
 struct ApplicationConfigData {
-    char ssid[32];
+    char ssid[33];       // up to 32 bytes (Wi-Fi limit), UTF-8
     char password[64];
 
     float weatherLat;
@@ -35,7 +35,7 @@ StoredConfig sealConfig(const ApplicationConfigData &data);
 
 enum class ConfigLoadResult : uint8_t {
     Valid,     // record intact
-    Migrated,  // old layout without header (firmware before the record format), accepted
+    Migrated,  // older format (version 1 record, or no header at all), accepted
     Defaults,  // blank or damaged: defaults used
 };
 
@@ -48,7 +48,7 @@ ConfigLoadResult loadConfig(const uint8_t *eeprom, size_t length, ApplicationCon
 // latitude -90..90, longitude -180..180, not NaN
 bool isValidLocation(float lat, float lon);
 
-// a network name: 1..31 printable characters
+// a network name: 1..32 bytes of valid UTF-8, no control characters
 bool isValidSsid(const char *ssid);
 
 // empty (open network) or 8..63 printable characters (WPA2)

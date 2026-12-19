@@ -1,5 +1,7 @@
 #include "climateSensor.h"
 
+#include "aht20-protocol.h"
+
 // -------------------------------------------------------------
 
 void EnvSensorAHT20BMP280::initialize() {
@@ -14,8 +16,34 @@ void EnvSensorAHT20BMP280::initialize() {
 
 // -------------------------------------------------------------
 
+bool EnvSensorAHT20BMP280::ahtWrite(const uint8_t *cmd, uint8_t length) {
+    Wire.beginTransmission(aht20::ADDRESS);
+    Wire.write(cmd, length);
+    return Wire.endTransmission() == 0;
+}
+
+bool EnvSensorAHT20BMP280::ahtRead(uint8_t *data, uint8_t length) {
+    if (Wire.requestFrom(aht20::ADDRESS, length) != length)
+        return false;
+    for (uint8_t i = 0; i < length; i++)
+        data[i] = Wire.read();
+    return true;
+}
+
 bool EnvSensorAHT20BMP280::initAht() {
-    return aht20.begin();
+    ahtMeasuring = false;
+
+    uint8_t status;
+    if (!ahtRead(&status, 1))
+        return false; // no sensor at 0x38
+
+    if (!(status & aht20::STATUS_CALIBRATED)) {
+        ahtWrite(aht20::CMD_CALIBRATE, sizeof(aht20::CMD_CALIBRATE));
+        delay(10); // once at start or retry, bounded
+        if (!ahtRead(&status, 1) || !(status & aht20::STATUS_CALIBRATED))
+            return false;
+    }
+    return true;
 }
 
 bool EnvSensorAHT20BMP280::initBmp() {
@@ -60,17 +88,31 @@ void EnvSensorAHT20BMP280::readAht() {
         return;
     }
 
-    sensors_event_t humEvent = {}, tempEvent = {};
-    if (!aht20.getEvent(&humEvent, &tempEvent)) {
-        temperature.addFailure();
-        humidity.addFailure();
-    } else {
-        temperature.add(tempEvent.temperature);          // Celsius
-        humidity.add(humEvent.relative_humidity);        // %
+    // result of the measurement started at the previous update (>= 80 ms ago)
+    const bool expected = ahtMeasuring;
+    bool gotValue = false;
+    if (expected) {
+        uint8_t frame[aht20::FRAME_SIZE];
+        float t, h;
+        if (ahtRead(frame, sizeof(frame)) && aht20::parse(frame, t, h) == aht20::Result::Ok) {
+            temperature.add(t);
+            humidity.add(h);
+            gotValue = true;
+        }
     }
 
-    if (!temperature.isValid() && !humidity.isValid())
-        ahtReady = false; // search again later
+    // start the next measurement
+    ahtMeasuring = ahtWrite(aht20::CMD_TRIGGER, sizeof(aht20::CMD_TRIGGER));
+
+    const bool failed = !gotValue && (expected || !ahtMeasuring);
+    if (failed) {
+        temperature.addFailure();
+        humidity.addFailure();
+    }
+
+    // values unknown after repeated failures: search the sensor again later
+    if (failed && !temperature.isValid() && !humidity.isValid())
+        ahtReady = false;
 }
 
 void EnvSensorAHT20BMP280::readBmp() {
@@ -79,8 +121,9 @@ void EnvSensorAHT20BMP280::readBmp() {
         return;
     }
 
-    // readPressure() returns NaN for a skipped measurement and garbage if
-    // the calibration data is missing: the filter rejects both
+    // readPressure() returns NaN only before begin(). A failed I2C read or
+    // a skipped measurement gives an arbitrary value: the filter's range
+    // and spike checks reject it
     pressure.add(bmp280.readPressure() / 100.0f);       // Pa -> hPa
 
     if (!pressure.isValid())

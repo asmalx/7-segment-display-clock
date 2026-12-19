@@ -72,7 +72,7 @@ void setup()
 
   clk.initialize();
   TimeSnapshot snapshot;
-  if (loadTimeSnapshot(snapshot) && timeKeeper.restore(snapshot))
+  if (resetKeepsTime() && loadTimeSnapshot(snapshot) && timeKeeper.restore(snapshot))
     logger.info("Time restored after reset");
   else
     logger.warn("Time unknown until the first NTP sync");

@@ -13,6 +13,8 @@ a valid snapshot after a software reset. When no source is available
 
 // First and last accepted UTC time: 2024-01-01 00:00:00 .. 2099-12-31 23:59:59
 // (64-bit: time_t is 32-bit on some platforms)
+// ESP32 with Arduino-ESP32 2.x has a 32-bit time_t: there the time only
+// works until 2038-01-19. Later samples are not representable and rejected.
 static const int64_t TIME_VALID_FROM = 1704067200LL;
 static const int64_t TIME_VALID_UNTIL = 4102444799LL;
 
