@@ -55,6 +55,9 @@ private:
     bool tryConnectSTA();    // only connects, no HTTP
     void startSTAHttp();     // STA HTTP + mDNS
     void startAP();          // AP WiFi + HTTP (and STA retry if WiFi is stored)
+
+    // setup AP is running while the stored network is retried
+    bool apWithStaRetry = false;
     void setupAPHandlers();  // /, /setup
     void setupSTAHandlers(); // /status, /configure, /
 

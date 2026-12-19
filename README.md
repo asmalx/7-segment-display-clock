@@ -657,7 +657,7 @@ stateDiagram-v2
 | No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets or changes it. |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or restart, the time comes back from it. A power loss clears it. |
-| Wi-Fi lost at boot | The setup access point starts, and the stored network is retried in the background. The first sync happens as soon as the network is back. |
+| Wi-Fi lost at boot | The setup access point starts, and the stored network is retried in the background. When it connects, the clock restarts in station mode (the time is kept) and syncs. |
 
 **Time zone.** Set `TIME_ZONE` in [`src/main.cpp`](src/main.cpp). It is a POSIX TZ rule with daylight saving time:
 
