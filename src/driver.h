@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <Arduino.h>
+#include <string.h>
 
 #include "font.h"
 #include "imax7219driver.h"

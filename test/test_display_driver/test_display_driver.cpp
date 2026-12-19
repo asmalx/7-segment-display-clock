@@ -1,92 +1,355 @@
 #include <gtest/gtest.h>
-#include <gmock/gmock.h>
 
-#include "imax7219driver.h"
+#include <set>
+#include <utility>
+#include <vector>
+
 #include "driver.h"
+#include "font.h"
+#include "imax7219driver.h"
 
-using ::testing::_;
-using ::testing::Return;
+/*
+===================================================================
+                        Test doubles
+===================================================================
+*/
 
-class MockMax7219 : public IMax7219Driver
+// One register write: (address, value).
+using Command = std::pair<uint8_t, uint8_t>;
+static Command cmd(int address, int value) { return Command((uint8_t)address, (uint8_t)value); }
+
+// One SPI burst: everything sent between beginData() and endData().
+using Burst = std::vector<Command>;
+
+// Records all traffic instead of talking to the hardware.
+class RecordingMax7219 : public IMax7219Driver
 {
 public:
-    MOCK_METHOD(void, beginData, (), (override));
-    MOCK_METHOD(void, endData, (), (override));
+    int connects = 0;
+    int disconnects = 0;
+    bool inBurst = false;
+    std::vector<Burst> bursts;
 
-    MOCK_METHOD(void, sendByte, (uint8_t address, uint8_t value), (override));
-    MOCK_METHOD(void, sendData, (uint8_t address, uint8_t value), (override));
+    void connect() override { connects++; }
+    void disconnect() override { disconnects++; }
+
+    void beginData() override
+    {
+        EXPECT_FALSE(inBurst) << "beginData() called twice without endData()";
+        inBurst = true;
+        bursts.emplace_back();
+    }
+
+    void endData() override
+    {
+        EXPECT_TRUE(inBurst) << "endData() called without beginData()";
+        inBurst = false;
+    }
+
+    void sendByte(uint8_t address, uint8_t value) override
+    {
+        beginData();
+        sendData(address, value);
+        endData();
+    }
+
+    void sendData(uint8_t address, uint8_t value) override
+    {
+        EXPECT_TRUE(inBurst) << "sendData() outside of a burst";
+        bursts.back().emplace_back(address, value);
+    }
 };
 
-class SegmentDisplayDriverTest : public ::testing::Test
+// Every glyph is a solid block of width x height pixels.
+class SolidFont : public IFont
 {
-protected:
-    MockMax7219 *mock;
-    ;
-    SegmentDisplayDriver *driver;
+public:
+    SolidFont(uint8_t w, uint8_t h) : width(w), height(h) {}
 
-    std::vector<int> rawBufferVector()
+    uint8_t getSymbolsHeight(char) override { return height; }
+    uint8_t getSymbolWidth(char) override { return width; }
+
+    bool drawSymbol(char, uint8_t xPos, uint8_t yPos, uint8_t xMax, uint8_t yMax, uint8_t *arr) override
     {
-        std::vector<uint8_t> temp = std::vector<uint8_t>(driver->rawBuffer, driver->rawBuffer + DIGITS_COUNT);
-        return std::vector<int>(temp.begin(), temp.end());
-    }
-    std::vector<int> empty()
-    {
-        int *ptr = new int[DIGITS_COUNT];
-        memset(ptr, 0, DIGITS_COUNT);
-        return std::vector<int>(ptr, ptr + DIGITS_COUNT);
+        for (uint8_t i = 0; i < height; i++)
+            for (uint8_t j = 0; j < width; j++)
+                if (yPos + i <= yMax && xPos + j <= xMax)
+                    arr[(yPos + i) * (xMax + 1) + xPos + j] = 1;
+        return true;
     }
 
-    void SetUp() override
-    {
-        mock = new MockMax7219;
-        driver = new SegmentDisplayDriver(mock);
-    }
-
-    void TearDown() override
-    {
-        delete driver;
-    }
+private:
+    uint8_t width, height;
 };
 
 /*
 ===================================================================
-                        Tests
+                        Fixture
 ===================================================================
 */
 
-TEST_F(SegmentDisplayDriverTest, clearMethodTest)
-{
-    EXPECT_CALL(*mock, beginData).Times(8);
-    EXPECT_CALL(*mock, endData).Times(8);
-    for (uint8_t di = 1; di <= 8; di++)
-        EXPECT_CALL(*mock, sendData(di, 0)).Times(CHIPS_COUNT);
+static const int ROWS = BLOCKS_VERTICAL * BLOCK_ROWS;        // 6 digit rows
+static const int COLS = BLOCKS_HORIZONTAL * BLOCK_COLS;      // 32 digit columns
+static const int WIDTH = COLS * PIXELS_COLS;                 // 128 px
 
-    driver->clear();
+// segment bits of the MAX7219 in no-decode mode
+static const uint8_t SEG_A = 0x40, SEG_B = 0x20, SEG_C = 0x10, SEG_D = 0x08;
+static const uint8_t SEG_E = 0x04, SEG_F = 0x02, SEG_G = 0x01, SEG_DP = 0x80;
+
+class SegmentDisplayDriverTest : public ::testing::Test
+{
+protected:
+    RecordingMax7219 *spi;
+    SegmentDisplayDriver *display;
+
+    void SetUp() override
+    {
+        spi = new RecordingMax7219;
+        display = new SegmentDisplayDriver(spi); // takes ownership of spi
+    }
+
+    void TearDown() override
+    {
+        delete display;
+    }
+
+    // access to private members (the fixture is a friend of the driver)
+    uint8_t raw(int index) { return display->rawBuffer[index]; }
+    uint8_t rawIndex(uint8_t row, uint8_t col) { return display->encodeDigitPos(row, col); }
+
+    std::vector<int> rawBuffer()
+    {
+        return std::vector<int>(display->rawBuffer, display->rawBuffer + DIGITS_COUNT);
+    }
+
+    uint8_t digit(uint8_t row, uint8_t col) { return raw(rawIndex(row, col)); }
+};
+
+/*
+===================================================================
+                        Construction and configuration
+===================================================================
+*/
+
+TEST_F(SegmentDisplayDriverTest, constructorConnectsAndConfiguresAllChips)
+{
+    EXPECT_EQ(spi->connects, 1);
+
+    const std::vector<Command> expected = {
+        cmd(0x0F, 0x00), // display test off
+        cmd(0x09, 0x00), // no decode
+        cmd(0x0A, 0x00), // intensity
+        cmd(0x0B, 0x07), // scan limit: all digits
+        cmd(0x0C, 0x01), // normal operation
+    };
+
+    ASSERT_EQ(spi->bursts.size(), expected.size());
+    for (size_t i = 0; i < expected.size(); i++)
+    {
+        ASSERT_EQ(spi->bursts[i].size(), (size_t)CHIPS_COUNT) << "register " << i;
+        for (const Command &c : spi->bursts[i])
+            EXPECT_EQ(c, expected[i]);
+    }
+    EXPECT_FALSE(spi->inBurst);
 }
+
+TEST_F(SegmentDisplayDriverTest, setBrightnessWritesIntensityToAllChipsInOneBurst)
+{
+    spi->bursts.clear();
+    display->setBrightness(5);
+
+    ASSERT_EQ(spi->bursts.size(), 1u);
+    ASSERT_EQ(spi->bursts[0].size(), (size_t)CHIPS_COUNT);
+    for (const Command &c : spi->bursts[0])
+        EXPECT_EQ(c, cmd(0x0A, 5));
+}
+
+/*
+===================================================================
+                        Frame output
+===================================================================
+*/
+
+TEST_F(SegmentDisplayDriverTest, updateSendsEightDigitRegistersToEveryChip)
+{
+    spi->bursts.clear();
+    display->update();
+
+    ASSERT_EQ(spi->bursts.size(), 8u);
+    for (uint8_t k = 0; k < 8; k++)
+    {
+        ASSERT_EQ(spi->bursts[k].size(), (size_t)CHIPS_COUNT);
+        for (const Command &c : spi->bursts[k])
+            EXPECT_EQ(c, cmd(k + 1, 0)) << "digit register " << (int)k;
+    }
+}
+
+TEST_F(SegmentDisplayDriverTest, updateSendsChipDataInBufferOrder)
+{
+    // first byte of a burst goes to the last chip of the chain: rawBuffer[0..7]
+    display->putDigit(0xAA, 5, 31); // raw index 15 -> chip 1, digit 7
+    spi->bursts.clear();
+    display->update();
+
+    const Burst &digit8 = spi->bursts[7];
+    EXPECT_EQ(digit8[1], cmd(8, 0xAA));
+    EXPECT_EQ(digit8[0].second, 0);
+}
+
+TEST_F(SegmentDisplayDriverTest, clearEmptiesBuffersWithoutSpiTraffic)
+{
+    display->putDigit(0xFF, 0, 0);
+    display->setPixel(10, 10, true);
+    spi->bursts.clear();
+
+    display->clear();
+
+    EXPECT_TRUE(spi->bursts.empty());
+    EXPECT_EQ(rawBuffer(), std::vector<int>(DIGITS_COUNT, 0));
+}
+
+/*
+===================================================================
+                        Digit addressing
+===================================================================
+*/
 
 TEST_F(SegmentDisplayDriverTest, putDigitMethodTest)
 {
+    display->putDigit(69, 0, 0);
+    display->putDigit(123, 1, 5);
+    display->putDigit(234, 5, 31);
 
-    driver->putDigit(69, 0, 0);
-    driver->putDigit(123, 1, 5);
-    driver->putDigit(234, 5, 31);
+    // out of bounds are ignored
+    display->putDigit(111, 6, 1);
+    display->putDigit(111, 3, 255);
 
-    // out of bonds are ignored
-    driver->putDigit(111, 6, 1);
-    driver->putDigit(111, 3, 255);
-
-    std::vector<int> buffer = rawBufferVector();
-    std::vector<int> expected = empty();
-
+    std::vector<int> expected(DIGITS_COUNT, 0);
     expected[169] = 123;
     expected[184] = 69;
     expected[15] = 234;
 
-    EXPECT_THAT(expected, ::testing::ElementsAreArray(buffer));
+    EXPECT_EQ(rawBuffer(), expected);
+}
+
+TEST_F(SegmentDisplayDriverTest, everyDigitPositionHasItsOwnBufferIndex)
+{
+    std::set<int> seen;
+    for (uint8_t r = 0; r < ROWS; r++)
+        for (uint8_t c = 0; c < COLS; c++)
+        {
+            int idx = rawIndex(r, c);
+            EXPECT_LT(idx, DIGITS_COUNT);
+            EXPECT_TRUE(seen.insert(idx).second) << "row " << (int)r << " col " << (int)c;
+        }
+    EXPECT_EQ(seen.size(), (size_t)DIGITS_COUNT);
+}
+
+TEST_F(SegmentDisplayDriverTest, topLeftBoardIsFirstInChain)
+{
+    // board 1 (top-left) holds the last 3 chips of the buffer: indexes 168..191
+    for (uint8_t r = 0; r < BLOCK_ROWS; r++)
+        for (uint8_t c = 0; c < BLOCK_COLS; c++)
+            EXPECT_GE(rawIndex(r, c), 168);
+
+    // board 8 (bottom-right) holds the first 3 chips: indexes 0..23
+    for (uint8_t r = ROWS - BLOCK_ROWS; r < ROWS; r++)
+        for (uint8_t c = COLS - BLOCK_COLS; c < COLS; c++)
+            EXPECT_LT(rawIndex(r, c), 24);
+}
+
+TEST_F(SegmentDisplayDriverTest, boardRowsFollowTheSchematic)
+{
+    // top row of board 1: U1 DIG0..3 (left module), U3 DIG4..7 (right module)
+    // chip-in-board: U1 = 2, U2 = 1, U3 = 0; board 1 starts at index 168
+    const int base = 168;
+    for (uint8_t c = 0; c < 4; c++)
+        EXPECT_EQ(rawIndex(0, c), base + 2 * 8 + c);
+    for (uint8_t c = 4; c < 8; c++)
+        EXPECT_EQ(rawIndex(0, c), base + 0 * 8 + c);
+    // bottom row of board 1: U2 DIG0..7
+    for (uint8_t c = 0; c < 8; c++)
+        EXPECT_EQ(rawIndex(2, c), base + 1 * 8 + c);
+}
+
+/*
+===================================================================
+                        Pixel to segment encoding
+===================================================================
+*/
+
+TEST_F(SegmentDisplayDriverTest, eachLivePixelLightsOneSegment)
+{
+    struct Case { uint8_t x, y, segment; };
+    const Case cases[] = {
+        {1, 0, SEG_A}, {0, 1, SEG_F}, {2, 1, SEG_B}, {1, 2, SEG_G},
+        {0, 3, SEG_E}, {2, 3, SEG_C}, {1, 4, SEG_D}, {2, 4, SEG_DP},
+    };
+    for (const Case &c : cases)
+    {
+        display->clear();
+        display->setPixel(c.x, c.y, true);
+        EXPECT_EQ(digit(0, 0), c.segment) << "pixel " << (int)c.x << "," << (int)c.y;
+    }
+}
+
+TEST_F(SegmentDisplayDriverTest, pixelsWithoutSegmentAreIgnored)
+{
+    const uint8_t dead[][2] = {{0, 0}, {2, 0}, {3, 0}, {1, 1}, {3, 1}, {0, 2}, {2, 2},
+                               {3, 3}, {1, 3}, {0, 4}, {3, 4}, {0, 5}, {1, 5}, {2, 5}, {3, 5}};
+    for (const auto &p : dead)
+        display->setPixel(p[0], p[1], true);
+
+    EXPECT_EQ(rawBuffer(), std::vector<int>(DIGITS_COUNT, 0));
+}
+
+TEST_F(SegmentDisplayDriverTest, pixelsMapToTheirDigit)
+{
+    // pixel (x, y) belongs to digit (y / 6, x / 4)
+    display->setPixel(4 * 13 + 1, 6 * 4 + 2, true); // segment g of digit row 4, col 13
+    for (uint8_t r = 0; r < ROWS; r++)
+        for (uint8_t c = 0; c < COLS; c++)
+            EXPECT_EQ(digit(r, c), (r == 4 && c == 13) ? SEG_G : 0);
+}
+
+TEST_F(SegmentDisplayDriverTest, setPixelFalseClearsSegment)
+{
+    display->setPixel(1, 0, true);
+    display->setPixel(1, 4, true);
+    display->setPixel(1, 0, false);
+    EXPECT_EQ(digit(0, 0), SEG_D);
+}
+
+TEST_F(SegmentDisplayDriverTest, putTextFillsAllSegmentsUnderGlyph)
+{
+    SolidFont font(8, 12); // covers 2 x 2 digits
+    char text[] = "A";
+    display->putText(text, &font, 0, 0, 0);
+
+    for (uint8_t r = 0; r < ROWS; r++)
+        for (uint8_t c = 0; c < COLS; c++)
+            EXPECT_EQ(digit(r, c), (r < 2 && c < 2) ? 0xFF : 0) << "row " << (int)r << " col " << (int)c;
+}
+
+TEST_F(SegmentDisplayDriverTest, putTextAdvancesByWidthPlusSpacing)
+{
+    SolidFont font(4, 6); // one digit per glyph
+    char text[] = "AB";
+    display->putText(text, &font, 0, 0, 4); // second glyph starts at x = 8 -> digit col 2
+
+    EXPECT_EQ(digit(0, 0), 0xFF);
+    EXPECT_EQ(digit(0, 1), 0x00);
+    EXPECT_EQ(digit(0, 2), 0xFF);
+}
+
+TEST_F(SegmentDisplayDriverTest, displaySizeAccessors)
+{
+    EXPECT_EQ(display->displayPixelsWidth(), WIDTH);
+    EXPECT_EQ(display->displayDigitsWidth(), COLS);
 }
 
 int main(int argc, char **argv)
 {
-    ::testing::InitGoogleMock(&argc, argv);
+    ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }

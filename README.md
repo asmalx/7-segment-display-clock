@@ -1,5 +1,7 @@
 # 7-Segment Dot Display
 
+[![CI](https://github.com/asmalx/7-segment-display-clock/actions/workflows/ci.yml/badge.svg)](https://github.com/asmalx/7-segment-display-clock/actions/workflows/ci.yml)
+
 A large dot-matrix display made from ordinary 7-segment LED digits.
 
 The firmware treats each segment as one "dot". Big fonts are drawn across many digits at the same time.
@@ -725,18 +727,35 @@ This mode was used for the first tests (bouncing ball, scrolling text, PC clock)
 
 ## 10. Tests
 
-Unit tests use GoogleTest and run on the PC (`env:native`). They test `SegmentDisplayDriver` with a mock of `IMax7219Driver`.
+Unit tests use GoogleTest and run on the PC (`env:native`). No hardware and no Arduino framework are necessary.
+
+The tested code depends only on interfaces. Test doubles replace the hardware:
+
+| Interface | Real implementation | Test double |
+|---|---|---|
+| `IMax7219Driver` | `Max7219Driver` (SPI) | `RecordingMax7219`: records every SPI burst |
+| `IFont` | `Font` (flash bitmaps) | `SolidFont`: solid rectangles |
 
 ```bash
 pio test -e native
 ```
 
-| Test | Checks |
+| Group | Checks |
 |---|---|
-| `clearMethodTest` | SPI calls for a cleared display. |
-| `putDigitMethodTest` | Digit position mapping and out-of-range values. |
+| Configuration | Init registers and brightness go to all 24 chips, one burst per register. |
+| Frame output | 8 bursts per frame, chip data in buffer order, `clear()` sends nothing. |
+| Digit addressing | Every digit has its own buffer index. Board and chip order follow the schematic. |
+| Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
 
-> The tests do not compile at the moment. See [Known issues](#12-known-issues-and-roadmap).
+### Continuous integration
+
+GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for each push to `main` and for each pull request:
+
+| Job | Command |
+|---|---|
+| Unit tests | `pio test -e native` |
+| Firmware build, ESP8266 | `pio run -e esp8266mod` (the `firmware.bin` is kept as an artifact) |
+| Firmware build, ESP32 | `pio run -e upesy_wroom` (the `firmware.bin` is kept as an artifact) |
 
 ---
 
@@ -746,7 +765,7 @@ pio test -e native
 .
 ├── src/                         Firmware (PlatformIO, Arduino framework)
 │   ├── main.cpp                 setup() / loop(), views
-│   ├── driver.*                 SegmentDisplayDriver: bitmap → segments
+│   ├── driver.*                 SegmentDisplayDriver: bitmap → segments (no Arduino dependency)
 │   ├── max7219driver.*          SPI driver for the MAX7219 chain
 │   ├── imax7219driver.h         Driver interface (for mocks)
 │   ├── font.h, fonts.*          Font interface and the two built-in fonts
@@ -758,6 +777,7 @@ pio test -e native
 │   ├── logger.*                 Serial logger with history
 │   └── formatter.h              String formatting
 ├── test/test_display_driver/    GoogleTest unit tests (env:native)
+├── .github/workflows/ci.yml     CI: unit tests and firmware builds
 ├── font2bitmap/                 Font generator (Python) and notebooks
 ├── fonts/                       Put your TTF/OTF files here (not included)
 ├── hardware/                    Schematic PDF, Gerber files, BOM
@@ -784,13 +804,11 @@ python3 docs/make_images.py .
 |---|---|
 | Startup | The display and SPI are initialized in global constructors, before `setup()`. On ESP8266 this can give a half-configured display. |
 | Display speed | `setPixel()` encodes the full bitmap on each call. The seconds bar calls it up to 128 times per frame. |
-| Interrupts | SPI transfers run with interrupts off (approx. 6 ms per frame). This can disturb Wi-Fi on ESP8266. |
 | Workaround | `loop()` sends the chip configuration again every 250 ms, to recover from noise on the chain. |
 | Fonts | `drawSymbol()` returns the wrong "fits" value and does not draw the last row and column. A space or non-ASCII character reads outside the font table. |
 | Time | `setup()` sets the clock from an uninitialized value. The NTP retry logic does not count hours. The time zone uses a manual +2 h correction. |
 | Config | A new (empty) EEPROM is read as a stored Wi-Fi network. |
 | Logger | A log line longer than 5 KB causes an endless loop. |
-| Tests | The mock does not implement `connect()` / `disconnect()`. `driver.h` includes `Arduino.h`, which is not available on `native`. |
 | Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. |
 
 ### 12.2 Roadmap
