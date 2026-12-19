@@ -47,10 +47,7 @@ void EnvSensorAHT20BMP280::reset() {
     humidity.reset();
     pressure.reset();
 
-    for (uint8_t i = 0; i < HISTORY; i++)
-        history[i] = {NAN, NAN, NAN};
-
-    historyPos = 0;
+    history.clear();
     lastHistoryMillis = millis();
 }
 
@@ -108,22 +105,15 @@ void EnvSensorAHT20BMP280::update() {
 
     // --- Append to 24h history periodically ---
     if (now - lastHistoryMillis >= historyPeriod) {
-        appendHistory({temperature.value(), humidity.value(), pressure.value()});
+        history.push({temperature.value(), humidity.value(), pressure.value()});
         lastHistoryMillis = now;
     }
 }
 
 // -------------------------------------------------------------
 
-void EnvSensorAHT20BMP280::appendHistory(const EnvSample& s) {
-    history[historyPos] = s;
-    historyPos = (historyPos + 1) % HISTORY;
-}
-
-// -------------------------------------------------------------
-
 EnvSample EnvSensorAHT20BMP280::getHistory(uint8_t idx) {
-    if (idx >= HISTORY)
-        idx = HISTORY - 1;
-    return history[idx];
+    if (idx >= history.size())
+        return {NAN, NAN, NAN};
+    return history.at(idx);
 }

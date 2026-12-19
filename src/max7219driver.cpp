@@ -6,10 +6,10 @@ Max7219Driver::Max7219Driver(const SPISettings spiSettings,
                              uint8_t misoPin,
                              uint8_t mosiPin)
     : mCS(chipSelectPin),
-      settings(spiSettings),
       mo(mosiPin),
       mi(misoPin),
-      clk(sclkPin)
+      clk(sclkPin),
+      settings(spiSettings)
 {
     // No hardware access here: global objects are constructed before the
     // Arduino core and the SPI object are ready. connect() starts the bus.

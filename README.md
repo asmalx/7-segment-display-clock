@@ -488,7 +488,7 @@ flowchart TB
 | `TimeKeeper` | `time-keeper.*` | Sets the clock only from a valid NTP time or snapshot. No Arduino dependency. |
 | `NtpTimeSource` | `ntp-time-source.*` | Background SNTP, reports each completed sync. |
 | RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory over software resets. |
-| `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points). |
+| `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
 | `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS, NTP. |
 | `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and location in EEPROM with checksum. Validates input. |
@@ -539,12 +539,12 @@ The main loop runs every 50 ms.
 
 | View | Content | Font | Duration |
 |---|---|---|---|
-| 0 | `HH:MM` and seconds bar | font 1 | approx. 60 s |
-| 1 | `t` + temperature (°C), `t--` if unknown | font 2 | approx. 10 s |
-| 2 | `h` + humidity (%), `h--%` if unknown | font 2 | approx. 10 s |
-| 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | approx. 5 s |
+| 0 | `HH:MM` and seconds bar | font 1 | 60 s |
+| 1 | `t` + temperature (°C), `t--` if unknown | font 2 | 10 s |
+| 2 | `h` + humidity (%), `h--%` if unknown | font 2 | 10 s |
+| 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | 5 s |
 
-To change the durations, edit `viewLimits` in [`src/main.cpp`](src/main.cpp).
+To change the durations, edit `viewSeconds` in [`src/main.cpp`](src/main.cpp).
 
 ### 7.5 Build and flash
 
@@ -847,6 +847,8 @@ pio test -e native
 | Settings record | Blank and damaged EEPROM, any flipped bit, old format migration, SSID/password/coordinate checks. |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
 | Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
+| Sensor history | Oldest-first order at every fill level and after wrap. |
+| View cycle | Each view lasts exactly its duration. |
 
 ### Continuous integration
 
@@ -877,6 +879,8 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── rtc-store.*              Time snapshot in RTC memory
 │   ├── climateSensor.*          AHT20 + BMP280
 │   ├── sensor-filter.*          Sensor value validation (no Arduino dependency)
+│   ├── ring-history.h           Fixed-size history buffer (no Arduino dependency)
+│   ├── view-cycle.h             Display view rotation (no Arduino dependency)
 │   ├── IClimateSensor.h         Sensor interface
 │   ├── web-client.*             Wi-Fi, web UI, NTP
 │   ├── application-config.*     EEPROM settings
@@ -910,11 +914,12 @@ python3 docs/make_images.py .
 
 | Area | Issue |
 |---|---|
-| Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. |
+| Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. See [4.9](#49-logic-levels). |
+| Firmware | Pinned to the older ESP32 platform (Arduino-ESP32 2.x). The 3.x timer API is different. |
 
 ### 12.2 Roadmap
 
-- [ ] Fix the issues above.
+- [ ] Port to Arduino-ESP32 3.x (new timer API).
 - [ ] Weather view (location is already stored).
 - [ ] 24 h sensor graph (history is already collected).
 - [ ] Brightness control (manual, web or light sensor).

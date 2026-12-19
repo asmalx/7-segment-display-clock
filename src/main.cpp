@@ -14,6 +14,7 @@
 #include "ntp-time-source.h"
 #include "rtc-store.h"
 #include "time-keeper.h"
+#include "view-cycle.h"
 
 // POSIX TZ rule: Eastern European Time with daylight saving time.
 // Examples: "CET-1CEST,M3.5.0,M10.5.0/3" (Central Europe), "GMT0BST,M3.5.0/1,M10.5.0" (UK)
@@ -22,9 +23,6 @@ static const char *NTP_SERVER = "pool.ntp.org";
 
 Font font1 = Font(fontBitmap1, fontOffsets1, 33);
 Font font2 = Font(fontBitmap2, fontOffsets2, 33);
-
-const int MAX_NUMBERS = 192;
-int numberCount = 0;
 
 SPISettings settings = SPISettings(500000, MSBFIRST, SPI_MODE0);
 
@@ -41,18 +39,10 @@ TimeKeeper timeKeeper(clk, ntp);
 
 EnvSensorAHT20BMP280 sensor;
 
-char array[64];
-uint8_t rawBuffer[192];
-
-tm timeNow;
-uint16_t i = 0;
-
-String a = "";
-
-// TODO: to enum
-volatile uint8_t viewMode = 0;
-volatile uint8_t viewSecoonds = 0;
-uint8_t viewLimits[4] = {60, 10, 10, 5};
+// views: clock, temperature, humidity, pressure; seconds each
+enum View : uint8_t { VIEW_CLOCK, VIEW_TEMPERATURE, VIEW_HUMIDITY, VIEW_PRESSURE, VIEW_COUNT };
+const uint8_t viewSeconds[VIEW_COUNT] = {60, 10, 10, 5};
+ViewCycle views(viewSeconds, VIEW_COUNT);
 
 uint8_t lastSecond = 0;
 
@@ -67,11 +57,10 @@ void setup()
 
   Serial.begin(74880);
 
-  String hi = "WiFi";
   Serial.println("Hello, starting init...");
   displayDriver.begin();
   displayDriver.clear();
-  displayDriver.putText((char *)(hi.c_str()), &font2, 0, 0, 4);
+  displayDriver.putText("WiFi", &font2, 0, 0, 4);
 
   displayDriver.update();
 
@@ -101,8 +90,6 @@ void setup()
 
 void loop()
 {
-  i++;
-
   client.loop();
 
   // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
@@ -121,7 +108,7 @@ void loop()
   {
     sensor.update();
     lastSecond = t.tm_sec;
-    viewSecoonds++;
+    views.tick();
 
     // keep the time over software resets
     if (timeKeeper.isTimeKnown())
@@ -134,7 +121,8 @@ void loop()
     passed250millis = pass;
     displayDriver.clear();
 
-    if (viewMode == 0)
+    const uint8_t viewMode = views.current();
+    if (viewMode == VIEW_CLOCK)
     {
       if (timeKeeper.isTimeKnown())
       {
@@ -148,14 +136,14 @@ void loop()
       }
     }
     // sensor values are NaN while unknown: never convert NaN to int
-    if (viewMode == 1)
+    if (viewMode == VIEW_TEMPERATURE)
     {
       float v = sensor.getTemperature();
       String text = "t";
       text += isnan(v) ? String("--") : String(v);
       displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
     }
-    if (viewMode == 2)
+    if (viewMode == VIEW_HUMIDITY)
     {
       float v = sensor.getHumidity();
       String text = "h";
@@ -163,7 +151,7 @@ void loop()
       text += "%";
       displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
     }
-    if (viewMode == 3)
+    if (viewMode == VIEW_PRESSURE)
     {
       float v = sensor.getPressure();
       String text = "p";
@@ -173,13 +161,6 @@ void loop()
 
     displayDriver.update();
   }
-  // every N sec
-  if (viewSecoonds > viewLimits[viewMode])
-  {
-    viewMode = (viewMode + 1) % 4;
-    viewSecoonds = 0;
-  }
-
   delay(50);
 }
 
