@@ -1,6 +1,7 @@
 // Logger.h
 #pragma once
 #include "Arduino.h"
+#include "log-history.h"
 
 class Logger
 {
@@ -9,7 +10,8 @@ public:
     virtual void warn(const char *msg) = 0;
     virtual void error(const char *msg) = 0;
 
-    virtual const String *getHistory() = 0;
+    // newest log lines, oldest first; nullptr if there is no history
+    virtual const char *getHistory() = 0;
     virtual uint16_t historySize() = 0;
 };
 
@@ -20,7 +22,7 @@ public:
     void warn(const char *msg) override {}
     void error(const char *msg) override {}
 
-    const String *getHistory() override { return nullptr; }
+    const char *getHistory() override { return nullptr; }
     uint16_t historySize() override { return 0; };
 };
 
@@ -35,7 +37,7 @@ private:
     static constexpr const char *RED    = "\033[31m";
     static constexpr const char *RESET  = "\033[0m";
 
-    String history;
+    LogHistory<LOG_HISTORY_CAPACITY_BYTES> history;
     HardwareSerial* hs;
     bool useColor;
 
@@ -50,6 +52,6 @@ public:
     void warn(const char *msg) override;
     void error(const char *msg) override;
 
-    const String* getHistory() override;
+    const char* getHistory() override;
     uint16_t historySize() override;
 };
