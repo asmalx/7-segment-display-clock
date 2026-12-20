@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-#include "driver.h"
+#include "segment-display.h"
 #include "font.h"
 #include "imax7219driver.h"
 

@@ -1,4 +1,4 @@
-#include "driver.h"
+#include "segment-display.h"
 
 SegmentDisplayDriver::SegmentDisplayDriver(IMax7219Driver *max7219driver) : driver(max7219driver)
 {
@@ -17,7 +17,6 @@ void SegmentDisplayDriver::begin()
 Returns "real" digit position in the raw display buffer
 for normal (row, col) coordinate pair.
 */
-// TODO: to uint16_t, otherwise will break on bigger displays
 uint8_t SegmentDisplayDriver::encodeDigitPos(uint8_t row, uint8_t col)
 {
   // from right to left, bottom to top

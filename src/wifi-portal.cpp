@@ -1,4 +1,5 @@
-#include "web-client.h"
+#include "wifi-portal.h"
+#include "app-config.h"
 
 // text from users (network names) must not become HTML
 static String htmlEscape(const String &in)
@@ -32,13 +33,13 @@ static String page(const String &body)
     return html;
 }
 
-bool EthernetClient::hasStoredWiFi() const
+bool WifiPortal::hasStoredWiFi() const
 {
     return config.get().ssid[0] != '\0';
 }
 
 // Connects as a station with the stored network. Blocks for up to 15 s.
-bool EthernetClient::tryConnectSTA()
+bool WifiPortal::tryConnectSTA()
 {
     ApplicationConfigData &d = config.get();
     logger.info(String("STA: connecting to '") + d.ssid + "'");
@@ -59,10 +60,10 @@ bool EthernetClient::tryConnectSTA()
     return true;
 }
 
-void EthernetClient::startSTAHttp()
+void WifiPortal::startSTAHttp()
 {
-    if (MDNS.begin(STA_HOSTNAME))
-        logger.info(String("STA: http://") + STA_HOSTNAME + ".local");
+    if (MDNS.begin(HOSTNAME))
+        logger.info(String("STA: http://") + HOSTNAME + ".local");
     else
         logger.warn("STA: mDNS start failed");
 
@@ -71,7 +72,7 @@ void EthernetClient::startSTAHttp()
     staMode = true;
 }
 
-void EthernetClient::startAP()
+void WifiPortal::startAP()
 {
     WiFi.disconnect(true, true);
     delay(100);
@@ -100,7 +101,7 @@ void EthernetClient::startAP()
     server.begin();
 }
 
-void EthernetClient::initialize()
+void WifiPortal::initialize()
 {
     if (hasStoredWiFi() && tryConnectSTA())
         startSTAHttp();
@@ -108,7 +109,7 @@ void EthernetClient::initialize()
         startAP();
 }
 
-void EthernetClient::loop()
+void WifiPortal::loop()
 {
     server.handleClient();
 
@@ -122,7 +123,7 @@ void EthernetClient::loop()
         retryStoredNetwork();
 }
 
-void EthernetClient::retryStoredNetwork()
+void WifiPortal::retryStoredNetwork()
 {
     // The stored network is back: restart in station mode, so the setup AP
     // closes and /status and /configure are served. The time survives the
@@ -153,7 +154,7 @@ void EthernetClient::retryStoredNetwork()
 }
 
 // AP: / and /setup
-void EthernetClient::setupAPHandlers()
+void WifiPortal::setupAPHandlers()
 {
     server.on("/", [this]()
               { server.send(200, "text/html", page(String("<h2>Clock WiFi Setup</h2><p><a href='") + PATH_WIFI_SETUP + "'>Open WiFi setup</a></p>")); });
@@ -195,7 +196,7 @@ void EthernetClient::setupAPHandlers()
 }
 
 // STA: /status, /configure, /
-void EthernetClient::setupSTAHandlers()
+void WifiPortal::setupSTAHandlers()
 {
     // time, settings and the log, as plain text
     server.on(PATH_STATUS, [this]()

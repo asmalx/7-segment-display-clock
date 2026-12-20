@@ -1,13 +1,17 @@
-#include "Arduino.h"
-#include <SPI.h>
-#include "driver.h"
-#include "max7219driver.h"
+#include <Arduino.h>
 
+#include "app-config.h"
+#include "board-config.h"
+
+#include "segment-display.h"
+#include "max7219driver.h"
+#include "bitmap-font.h"
 #include "fonts.h"
+
 #include "logger.h"
 #include "application-config.h"
-#include "web-client.h"
-#include "climateSensor.h"
+#include "wifi-portal.h"
+#include "env-sensor.h"
 
 #include "clock.h"
 #include "ntp-time-source.h"
@@ -15,30 +19,22 @@
 #include "time-keeper.h"
 #include "view-cycle.h"
 
-// POSIX TZ rule: Eastern European Time with daylight saving time.
-// Examples: "CET-1CEST,M3.5.0,M10.5.0/3" (Central Europe), "GMT0BST,M3.5.0/1,M10.5.0" (UK)
-static const char *TIME_ZONE = "EET-2EEST,M3.5.0/3,M10.5.0/4";
-static const char *NTP_SERVER = "pool.ntp.org";
+Font font1 = Font(fontBitmap1, fontOffsets1, FONT1_HEIGHT);
+Font font2 = Font(fontBitmap2, fontOffsets2, FONT2_HEIGHT);
 
-Font font1 = Font(fontBitmap1, fontOffsets1, 33);
-Font font2 = Font(fontBitmap2, fontOffsets2, 33);
-
-Max7219Driver chipDriver = Max7219Driver(SPISettings(500000, MSBFIRST, SPI_MODE0), 16, 14, 19, 23);
+Max7219Driver chipDriver = Max7219Driver(DISPLAY_SPI_HZ);
 SegmentDisplayDriver displayDriver = SegmentDisplayDriver(&chipDriver);
 
 Logger logger;
 ApplicationConfig config;
-EthernetClient client(config, logger);
+WifiPortal portal(config, logger);
 HardwareClock clk;
 NtpTimeSource ntp;
 TimeKeeper timeKeeper(clk, ntp);
 
 EnvSensorAHT20BMP280 sensor;
 
-// views: clock, temperature, humidity, pressure; seconds each
-enum View : uint8_t { VIEW_CLOCK, VIEW_TEMPERATURE, VIEW_HUMIDITY, VIEW_PRESSURE, VIEW_COUNT };
-const uint8_t viewSeconds[VIEW_COUNT] = {60, 10, 10, 5};
-ViewCycle views(viewSeconds, VIEW_COUNT);
+ViewCycle views(VIEW_SECONDS, VIEW_COUNT);
 
 uint8_t lastSecond = 0;
 uint8_t lastQuarter = 0;
@@ -56,10 +52,11 @@ static String hhmm(const tm &t)
 
 void setup()
 {
-  Serial.begin(74880);
+  Serial.begin(SERIAL_BAUD);
   logger.initialize(Serial);
 
   displayDriver.begin();
+  displayDriver.setBrightness(DISPLAY_BRIGHTNESS);
   displayDriver.putText("WiFi", &font2, 0, 0, 4);
   displayDriver.update();
 
@@ -75,8 +72,8 @@ void setup()
     logger.warn("Time unknown until the first NTP sync");
 
   config.initialize();
-  client.setTimeStatusProvider(timeStatus);
-  client.initialize();
+  portal.setTimeStatusProvider(timeStatus);
+  portal.initialize();
 
   // non-blocking: the SDK syncs in the background when Wi-Fi is up
   ntp.begin(TIME_ZONE, NTP_SERVER);
@@ -86,7 +83,7 @@ void setup()
 
 void loop()
 {
-  client.loop();
+  portal.loop();
 
   // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
   if (timeKeeper.loop(millis()))

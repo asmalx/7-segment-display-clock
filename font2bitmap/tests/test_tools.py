@@ -80,6 +80,20 @@ class EncodingTest(unittest.TestCase):
         values = [int(l.split(",")[0].split("//")[0]) for l in offsets.splitlines()[2:-1]]
         self.assertEqual(values, [0, 3, 7])
 
+    def test_codegen_empty_glyph(self):
+        # an empty glyph has no bytes: its line must not start with a comma
+        bitmaps = [np.ones((9, 2)), np.zeros((9, 0)), np.ones((9, 1))]
+        data, offsets = codegen.generate_C_code(["!", '"', "#"], bitmaps)
+        rows = data.splitlines()[2:-1]
+        self.assertTrue(rows[1].lstrip().startswith("//"), rows[1])
+        values = [int(t, 0) for r in rows for t in r.split("//")[0].split(",") if t.strip()]
+        self.assertEqual(len(values), 3 + 0 + 2)
+
+    def test_codegen_font_file(self):
+        text = codegen.generate_font_file(["!"], [np.ones((9, 2))], name="3")
+        self.assertIn('#include "fonts.h"', text)
+        self.assertIn("const uint16_t fontBitmap3Size = sizeof(fontBitmap3);", text)
+
 
 if __name__ == "__main__":
     unittest.main()
