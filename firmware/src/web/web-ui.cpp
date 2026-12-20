@@ -67,6 +67,15 @@ void WebUi::begin(bool stationMode)
         // no mDNS in AP mode, it tends to break AP HTTP
         server.on("/", [this]()
                   { handleWifi(); });
+
+        // Captive portal. A phone checks a known address after it joins a
+        // network (for example /generate_204, /hotspot-detect.html); the
+        // answer is not the expected one, so it shows the setup page.
+        dns.start(53, "*", WiFi.softAPIP());
+        server.onNotFound([this]()
+                          {
+            server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+            server.send(302, "text/plain", ""); });
     }
     server.begin();
 }
@@ -74,6 +83,8 @@ void WebUi::begin(bool stationMode)
 void WebUi::loop()
 {
     server.handleClient();
+    if (!station)
+        dns.processNextRequest();
 #if defined(ESP8266)
     // the ESP8266 mDNS responder only works when it is updated regularly
     if (station)

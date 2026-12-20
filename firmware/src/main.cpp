@@ -19,6 +19,7 @@
 #include "time/rtc-store.h"
 #include "time-keeper.h"
 #include "view-cycle.h"
+#include "quick-restarts.h"
 
 Font font1 = Font(fontBitmap1, fontOffsets1, FONT1_HEIGHT);
 Font font2 = Font(fontBitmap2, fontOffsets2, FONT2_HEIGHT);
@@ -36,9 +37,13 @@ EnvSensorAHT20BMP280 sensor;
 
 ViewCycle views(config.get().viewSeconds, VIEW_COUNT);
 
+bool setupMode = false;          // the setup access point runs
+bool quickRestartPending = false; // the quick-restart count is not reset yet
+
 uint8_t lastSecond = 0;
 uint8_t lastQuarter = 0;
 
+void drawView(const tm &t);
 void drawClock(const tm &t);
 void drawValue(const char *label, float value, bool decimals, const char *unit);
 void updateBrightness(const tm &t);
@@ -62,9 +67,14 @@ void setup()
 
   config.initialize();
 
+  bool forceSetup = false;
+  const uint8_t restarts = countQuickRestart(config.quickRestarts(), forceSetup);
+  config.setQuickRestarts(restarts);
+  quickRestartPending = restarts != 0;
+
   displayDriver.begin();
   displayDriver.setBrightness(config.get().brightness);
-  displayDriver.putText("WiFi", &font2, 0, 0, 4);
+  displayDriver.putText(forceSetup ? "Setup" : "WiFi", &font2, 0, 0, forceSetup ? 3 : 4);
   displayDriver.update();
 
   // local time rule for the display, also before the first NTP sync
@@ -79,7 +89,8 @@ void setup()
   else
     logger.warn("Time unknown until the first NTP sync");
 
-  web.begin(wifi.begin());
+  setupMode = !wifi.begin(forceSetup);
+  web.begin(!setupMode);
 
   // non-blocking: the SDK syncs in the background when Wi-Fi is up
   ntp.begin(config.get().timeZone, NTP_SERVER);
@@ -106,6 +117,13 @@ void loop()
   {
     lastSecond = t.tm_sec;
     sensor.update();
+
+    // ran long enough: this start was not a quick one
+    if (quickRestartPending && millis() >= QUICK_RESTART_MS)
+    {
+      config.setQuickRestarts(0);
+      quickRestartPending = false;
+    }
     views.tick();
     updateBrightness(t);
 
@@ -121,26 +139,35 @@ void loop()
     lastQuarter = quarter;
     displayDriver.clear();
 
-    // sensor values are NaN while unknown
-    switch (views.current())
-    {
-    case VIEW_CLOCK:
-      drawClock(t);
-      break;
-    case VIEW_TEMPERATURE:
-      drawValue("t", sensor.getTemperature(), true, "");
-      break;
-    case VIEW_HUMIDITY:
-      drawValue("h", sensor.getHumidity(), false, "%");
-      break;
-    case VIEW_PRESSURE:
-      drawValue("p", sensor.getPressure(), false, "");
-      break;
-    }
+    // the setup access point runs: 5 s of every 30 s, ask to join ClockSetup
+    if (setupMode && millis() / 1000 % 30 < 5)
+      displayDriver.putText("Setup", &font2, 0, 0, 3);
+    else
+      drawView(t);
 
     displayDriver.update();
   }
   delay(50);
+}
+
+// the current view; sensor values are NaN while unknown
+void drawView(const tm &t)
+{
+  switch (views.current())
+  {
+  case VIEW_CLOCK:
+    drawClock(t);
+    break;
+  case VIEW_TEMPERATURE:
+    drawValue("t", sensor.getTemperature(), true, "");
+    break;
+  case VIEW_HUMIDITY:
+    drawValue("h", sensor.getHumidity(), false, "%");
+    break;
+  case VIEW_PRESSURE:
+    drawValue("p", sensor.getPressure(), false, "");
+    break;
+  }
 }
 
 // Centered "HH:MM" with a seconds bar below, "--:--" while the time is
