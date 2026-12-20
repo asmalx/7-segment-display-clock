@@ -2,7 +2,7 @@
 
 Usage: python3 docs/make_images.py .   (run from the repository root)
 
-Re-implements the firmware pipeline (lib/display/, lib/fonts/):
+Re-implements the firmware pipeline (firmware/lib/display/, firmware/lib/fonts/):
 text -> 128x36 bitmap -> per-digit segment byte -> rendered 7-segment panel.
 """
 import math
@@ -17,7 +17,7 @@ ROOT = Path(sys.argv[1])
 OUT = ROOT / "docs" / "images"
 OUT.mkdir(parents=True, exist_ok=True)
 
-# ---- geometry (lib/display/display-geometry.h) ----
+# ---- geometry (firmware/lib/display/display-geometry.h) ----
 DIG_COLS, DIG_ROWS = 32, 6
 PX_COLS, PX_ROWS = 4, 6
 W, H = DIG_COLS * PX_COLS, DIG_ROWS * PX_ROWS  # 128 x 36
@@ -41,7 +41,7 @@ GRID = (40, 48, 44)
 BOARD = (60, 70, 64)
 
 
-# ---- fonts from lib/fonts/ ----
+# ---- fonts from firmware/lib/fonts/ ----
 def parse_array(src, name):
     m = re.search(name + r"\[\]\s*PROGMEM\s*=\s*\{(.*?)\};", src, re.S)
     body = "\n".join(l.split("//")[0] for l in m.group(1).splitlines())
@@ -64,8 +64,8 @@ class Font:
         return g
 
 
-src1 = (ROOT / "lib" / "fonts" / "font1.cpp").read_text()
-src2 = (ROOT / "lib" / "fonts" / "font2.cpp").read_text()
+src1 = (ROOT / "firmware" / "lib" / "fonts" / "font1.cpp").read_text()
+src2 = (ROOT / "firmware" / "lib" / "fonts" / "font2.cpp").read_text()
 FONT1 = Font(parse_array(src1, "fontBitmap1"), parse_array(src1, "fontOffsets1"))
 FONT2 = Font(parse_array(src2, "fontBitmap2"), parse_array(src2, "fontOffsets2"))
 

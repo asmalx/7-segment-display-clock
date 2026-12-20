@@ -21,9 +21,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-native-${{ hashFiles('platformio.ini') }}
+          key: pio-native-${{ hashFiles('firmware/platformio.ini') }}
       - run: pip install platformio==6.2.0
       - run: pio test -e native
+        working-directory: firmware
 
   tools:
     name: Font tools (Python)
@@ -51,11 +52,12 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
+          key: pio-${{ matrix.env }}-${{ hashFiles('firmware/platformio.ini') }}
       - run: pip install platformio==6.2.0
       - run: pio run -e ${{ matrix.env }}
+        working-directory: firmware
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.env }}
-          path: .pio/build/${{ matrix.env }}/firmware.bin
+          path: firmware/.pio/build/${{ matrix.env }}/firmware.bin
           if-no-files-found: error

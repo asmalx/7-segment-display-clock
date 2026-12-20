@@ -1,21 +1,21 @@
 #include <Arduino.h>
 
-#include "app-config.h"
-#include "board-config.h"
+#include "config/app-config.h"
+#include "config/board-config.h"
 
 #include "segment-display.h"
-#include "max7219driver.h"
+#include "display/max7219driver.h"
 #include "bitmap-font.h"
 #include "fonts.h"
 
 #include "logger.h"
-#include "application-config.h"
-#include "wifi-portal.h"
-#include "env-sensor.h"
+#include "settings/application-config.h"
+#include "network/wifi-portal.h"
+#include "sensors/env-sensor.h"
 
-#include "clock.h"
-#include "ntp-time-source.h"
-#include "rtc-store.h"
+#include "time/clock.h"
+#include "time/ntp-time-source.h"
+#include "time/rtc-store.h"
 #include "time-keeper.h"
 #include "view-cycle.h"
 

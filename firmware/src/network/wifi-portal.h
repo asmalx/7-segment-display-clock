@@ -19,7 +19,7 @@
 
 #endif
 
-#include "application-config.h"
+#include "settings/application-config.h"
 #include "logger.h"
 
 /*

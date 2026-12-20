@@ -1,5 +1,5 @@
-#include "max7219driver.h"
-#include "board-config.h"
+#include "display/max7219driver.h"
+#include "config/board-config.h"
 
 Max7219Driver::Max7219Driver(uint32_t clockHz)
     : settings(clockHz, MSBFIRST, SPI_MODE0)

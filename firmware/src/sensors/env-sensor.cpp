@@ -1,5 +1,5 @@
-#include "env-sensor.h"
-#include "board-config.h"
+#include "sensors/env-sensor.h"
+#include "config/board-config.h"
 
 #include "aht20-protocol.h"
 
