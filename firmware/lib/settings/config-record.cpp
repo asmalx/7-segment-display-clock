@@ -4,13 +4,14 @@
 #include <string.h>
 
 static const uint32_t CONFIG_MAGIC = 0xC10C5E77;
-static const uint16_t CONFIG_VERSION = 4;
+static const uint16_t CONFIG_VERSION = 5;
 
 // layout documented in README 7.8; same on ESP8266, ESP32 and the PC
 static_assert(offsetof(StoredConfig, data) == 8, "record layout");
 static_assert(offsetof(ApplicationConfigData, timeZone) == 108, "version 2 fields end at 108");
 static_assert(offsetof(ApplicationConfigData, driftPpm) == 164, "version 3 fields end at 164");
-static_assert(sizeof(StoredConfig) == 180, "record layout");
+static_assert(offsetof(ApplicationConfigData, moreWifi) == 168, "version 4 fields end at 168");
+static_assert(sizeof(StoredConfig) == 472, "record layout");
 static_assert(offsetof(StoredConfig, checksum) == sizeof(StoredConfig) - 4, "checksum is the last field");
 
 // the oldest record that is read by its size: version 2, 120 bytes
@@ -88,7 +89,7 @@ bool isValidPassword(const char *password)
     size_t n = 0;
     for (; password[n] != '\0'; n++)
     {
-        if (n >= sizeof(ApplicationConfigData::password) - 1)
+        if (n >= sizeof(WifiNetwork::password) - 1)
             return false;
         if ((uint8_t)password[n] < 0x20 || (uint8_t)password[n] > 0x7E)
             return false;
@@ -165,10 +166,17 @@ static void sanitize(ApplicationConfigData &d)
     ApplicationConfigData defaults;
     configDefaults(defaults);
 
-    d.ssid[sizeof(d.ssid) - 1] = '\0';
-    d.password[sizeof(d.password) - 1] = '\0';
-    if (!isValidSsid(d.ssid))
-        memset(d.ssid, 0, sizeof(d.ssid));
+    // a damaged network is dropped, the others move up
+    for (size_t i = WIFI_NETWORKS; i-- > 0;)
+    {
+        WifiNetwork &n = wifiNetwork(d, i);
+        n.ssid[sizeof(n.ssid) - 1] = '\0';
+        n.password[sizeof(n.password) - 1] = '\0';
+        if (!isValidSsid(n.ssid) || !isValidPassword(n.password))
+            removeWifiNetwork(d, i);
+    }
+    for (size_t i = wifiNetworkCount(d); i < WIFI_NETWORKS; i++)
+        memset(&wifiNetwork(d, i), 0, sizeof(WifiNetwork)); // also after a gap
     memset(d.reserved2, 0, sizeof(d.reserved2));
     if (!isTerminated(d.timeZone, sizeof(d.timeZone)) || !isValidTimeZone(d.timeZone))
         memcpy(d.timeZone, defaults.timeZone, sizeof(d.timeZone));
@@ -215,4 +223,76 @@ ConfigLoadResult loadConfig(const uint8_t *eeprom, size_t length, ApplicationCon
     }
 
     return ConfigLoadResult::Defaults;
+}
+
+WifiNetwork &wifiNetwork(ApplicationConfigData &d, size_t i)
+{
+    return i == 0 ? d.wifi : d.moreWifi[i - 1];
+}
+
+const WifiNetwork &wifiNetwork(const ApplicationConfigData &d, size_t i)
+{
+    return i == 0 ? d.wifi : d.moreWifi[i - 1];
+}
+
+size_t wifiNetworkCount(const ApplicationConfigData &d)
+{
+    size_t n = 0;
+    while (n < WIFI_NETWORKS && wifiNetwork(d, n).ssid[0] != '\0')
+        n++;
+    return n;
+}
+
+const char *addWifiNetwork(ApplicationConfigData &d, const char *ssid, const char *password)
+{
+    if (!isValidSsid(ssid))
+        return "Network name: 1 to 32 bytes (letters outside ASCII take 2-4 bytes), no control characters.";
+    if (!isValidPassword(password))
+        return "Password: empty (open network) or 8 to 63 characters.";
+
+    const size_t count = wifiNetworkCount(d);
+    size_t i = 0;
+    while (i < count && strcmp(wifiNetwork(d, i).ssid, ssid) != 0)
+        i++;
+    if (i == WIFI_NETWORKS)
+        return "All places are used: remove a network first.";
+
+    WifiNetwork &n = wifiNetwork(d, i);
+    memset(&n, 0, sizeof(n));
+    strcpy(n.ssid, ssid); // lengths checked above
+    strcpy(n.password, password);
+    return nullptr;
+}
+
+void removeWifiNetwork(ApplicationConfigData &d, size_t i)
+{
+    for (; i + 1 < WIFI_NETWORKS; i++)
+        wifiNetwork(d, i) = wifiNetwork(d, i + 1);
+    memset(&wifiNetwork(d, WIFI_NETWORKS - 1), 0, sizeof(WifiNetwork));
+}
+
+size_t wifiConnectOrder(const ApplicationConfigData &d, const char *const *foundSsid,
+                        const int32_t *foundRssi, size_t found, uint8_t *order)
+{
+    const size_t count = wifiNetworkCount(d);
+    int32_t best[WIFI_NETWORKS];
+    size_t n = 0;
+    for (size_t i = 0; i < count; i++)
+    {
+        bool seen = false;
+        for (size_t k = 0; k < found; k++)
+            if (strcmp(foundSsid[k], wifiNetwork(d, i).ssid) == 0 && (!seen || foundRssi[k] > best[i]))
+            {
+                best[i] = foundRssi[k];
+                seen = true;
+            }
+        if (!seen)
+            continue;
+        // insertion sort, strongest first; equal signals keep the stored order
+        size_t at = n++;
+        for (; at > 0 && best[order[at - 1]] < best[i]; at--)
+            order[at] = order[at - 1];
+        order[at] = (uint8_t)i;
+    }
+    return n;
 }

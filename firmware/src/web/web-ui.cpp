@@ -57,6 +57,8 @@ void WebUi::begin(bool stationMode)
             server.send(200, "application/json", statusJson()); });
         server.on("/configure", [this]()
                   { handleSettings(); });
+        server.on("/wifi", [this]()
+                  { handleWifi(); });
         server.on("/status", [this]()
                   { server.send(200, "text/plain", logger.getHistory()); });
     }
@@ -64,7 +66,7 @@ void WebUi::begin(bool stationMode)
     {
         // no mDNS in AP mode, it tends to break AP HTTP
         server.on("/", [this]()
-                  { handleWifiForm(); });
+                  { handleWifi(); });
     }
     server.begin();
 }
@@ -79,37 +81,76 @@ void WebUi::loop()
 #endif
 }
 
-// AP: GET the form, POST saves the network and restarts
-void WebUi::handleWifiForm()
+// The stored networks. POST s=<ssid>&p=<password> adds one (setup AP: then
+// restarts to connect), POST remove=<index> removes one.
+void WebUi::handleWifi()
 {
-    const char *error = nullptr;
+    String message;
     // POST only: a password in the URL stays in the browser history
     if (server.method() == HTTP_POST)
     {
-        const String ssid = server.arg("s");
-        const String pass = server.arg("p");
-        if (!isValidSsid(ssid.c_str()))
-            error = "Network name: 1 to 32 bytes (letters outside ASCII take 2-4 bytes), no control characters.";
-        else if (!isValidPassword(pass.c_str()))
-            error = "Password: empty (open network) or 8 to 63 characters.";
+        ApplicationConfigData candidate = config.get();
+        const char *error = nullptr;
+        String done;
+        if (server.hasArg("remove"))
+        {
+            uint8_t i = 0;
+            if (!parseNumber(server.arg("remove").c_str(), WIFI_NETWORKS - 1, i) || i >= wifiNetworkCount(candidate))
+                error = "No such network.";
+            else
+            {
+                done = String("Removed '") + wifiNetwork(candidate, i).ssid + "'";
+                removeWifiNetwork(candidate, i);
+            }
+        }
         else
         {
-            logger.info("AP: saved network '" + ssid + "', restarting");
-            config.setWiFi(ssid.c_str(), pass.c_str());
-            server.send(200, "text/html", page("<h2>Saved</h2>SSID: " + htmlEscape(ssid) + "<br>Restarting into STA mode..."));
-            delay(1000); // let the response go out
-            ESP.restart();
-            return;
+            error = addWifiNetwork(candidate, server.arg("s").c_str(), server.arg("p").c_str());
+            done = "Saved '" + server.arg("s") + "'";
+        }
+        if (!error)
+            error = config.update(candidate);
+
+        if (error)
+            message = errorLine(error);
+        else
+        {
+            logger.info("Wi-Fi: " + done);
+            if (!station && !server.hasArg("remove"))
+            {
+                server.send(200, "text/html", page("<h2>Saved</h2>" + htmlEscape(done) + "<br>Restarting to connect..."));
+                delay(1000); // let the response go out
+                ESP.restart();
+                return;
+            }
+            message = "<p style='color:green'>" + htmlEscape(done) + ".</p>";
         }
     }
 
-    String body = "<h2>Clock Wi-Fi setup</h2>";
-    if (error)
-        body += errorLine(error);
+    const ApplicationConfigData &d = config.get();
+    const size_t count = wifiNetworkCount(d);
+    String body = "<h2>Clock Wi-Fi networks</h2>";
+    body += message;
+    body += "<p>The clock connects to the strongest stored network it finds.</p><table>";
+    for (size_t i = 0; i < count; i++)
+    {
+        body += "<tr><td>" + htmlEscape(wifiNetwork(d, i).ssid) + "</td><td>";
+        body += wifiNetwork(d, i).password[0] ? "" : "(open)";
+        body += "</td><td><form method='POST'><button name='remove' value='" + String((unsigned)i) + "'>Remove</button></form></td></tr>";
+    }
+    body += "</table>";
+    if (count == 0)
+        body += "<p>No network stored.</p>";
+
+    body += "<h3>Add a network</h3>";
+    if (count == WIFI_NETWORKS)
+        body += "<p>All " + String((unsigned)WIFI_NETWORKS) + " places are used: remove a network first. A stored name can get a new password.</p>";
     body += "<form method='POST' accept-charset='utf-8'>"
             "SSID: <input name='s' maxlength='32' required><br>"
             "Password: <input name='p' type='password' maxlength='63'><br>"
             "<input type='submit' value='Save'></form>";
+    if (station)
+        body += "<p><a href='/'>Start page</a> | <a href='/configure'>Settings</a></p>";
     server.send(200, "text/html", page(body));
 }
 
@@ -219,6 +260,6 @@ void WebUi::handleSettings()
     body += " Pressure: " + numberInput("v3", d.viewSeconds[VIEW_PRESSURE], 255);
 
     body += "<p><input type='submit' value='Save'></p></form>";
-    body += "<p><a href='/'>Start page</a> | <a href='/status'>Log</a></p>";
+    body += "<p><a href='/'>Start page</a> | <a href='/wifi'>Wi-Fi</a> | <a href='/status'>Log</a></p>";
     server.send(200, "text/html", page(body));
 }

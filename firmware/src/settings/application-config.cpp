@@ -27,17 +27,6 @@ void ApplicationConfig::save()
     EEPROM.commit();
 }
 
-void ApplicationConfig::setWiFi(const char *ssid, const char *password)
-{
-    memset(data.ssid, 0, sizeof(data.ssid));
-    memset(data.password, 0, sizeof(data.password));
-
-    strncpy(data.ssid, ssid, sizeof(data.ssid) - 1);
-    strncpy(data.password, password, sizeof(data.password) - 1);
-
-    save();
-}
-
 const char *ApplicationConfig::update(const ApplicationConfigData &candidate)
 {
     const char *error = settingsError(candidate);
