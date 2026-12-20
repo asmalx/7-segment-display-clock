@@ -45,6 +45,7 @@ void showUpdateProgress(size_t done, size_t total);
 void updateBrightness(const tm &t);
 void saveDrift();
 String timeStatus();
+String statusJson();
 
 static String hhmm(const tm &t)
 {
@@ -78,6 +79,7 @@ void setup()
     logger.warn("Time unknown until the first NTP sync");
 
   portal.setTimeStatusProvider(timeStatus);
+  portal.setStatusJsonProvider(statusJson);
   portal.setUpdateProgress(showUpdateProgress);
   portal.initialize();
 
@@ -261,5 +263,94 @@ String timeStatus()
     out += " ppm (stored; a new measurement needs 12 h of NTP syncs)";
   }
   out += ", + = the clock runs fast\n";
+  return out;
+}
+
+// a JSON number, null for NaN (unknown)
+static void jsonNumber(String &out, float value, uint8_t decimals)
+{
+  if (isnan(value))
+    out += "null";
+  else
+    out += String(value, (unsigned)decimals);
+}
+
+static void jsonHistory(String &out, const char *name, float EnvSample::*field, uint8_t decimals)
+{
+  const auto &history = sensor.getHistory();
+  out += '"';
+  out += name;
+  out += "\":[";
+  for (size_t i = 0; i < history.size(); i++)
+  {
+    if (i > 0)
+      out += ',';
+    jsonNumber(out, history.at(i).*field, decimals);
+  }
+  out += ']';
+}
+
+// /api/status: the values of the start page
+String statusJson()
+{
+  String out;
+  out.reserve(1800);
+
+  out += "{\"time\":";
+  if (timeKeeper.isTimeKnown())
+  {
+    char buf[9];
+    const tm t = clk.getTime();
+    strftime(buf, sizeof(buf), "%H:%M:%S", &t);
+    out += '"';
+    out += buf;
+    out += '"';
+  }
+  else
+    out += "null";
+
+  out += ",\"timeSource\":\"";
+  switch (timeKeeper.state())
+  {
+  case TimeKeeper::State::Synced:
+    out += "NTP";
+    break;
+  case TimeKeeper::State::Restored:
+    out += "restored after reset";
+    break;
+  default:
+    out += "none";
+  }
+  out += "\",\"lastSyncMin\":";
+  if (timeKeeper.hasSynced())
+    out += timeKeeper.secondsSinceSync(millis()) / 60;
+  else
+    out += "null";
+
+  out += ",\"driftPpm\":";
+  jsonNumber(out, timeKeeper.driftPpm(), 1);
+  out += ",\"driftMeasured\":";
+  out += timeKeeper.driftEstimate().hasEstimate() ? "true" : "false";
+
+  out += ",\"temperature\":";
+  jsonNumber(out, sensor.getTemperature(), 1);
+  out += ",\"humidity\":";
+  jsonNumber(out, sensor.getHumidity(), 1);
+  out += ",\"pressure\":";
+  jsonNumber(out, sensor.getPressure(), 1);
+
+  out += ",\"rssi\":";
+  out += WiFi.RSSI();
+  out += ",\"uptime\":";
+  out += millis() / 1000;
+
+  // 64 samples, 22.5 min apart, oldest first
+  out += ",\"history\":{";
+  jsonHistory(out, "t", &EnvSample::temperature, 1);
+  out += ',';
+  jsonHistory(out, "h", &EnvSample::humidity, 1);
+  out += ',';
+  jsonHistory(out, "p", &EnvSample::pressure, 1);
+  out += "}}";
   return out;
 }

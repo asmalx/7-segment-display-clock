@@ -47,11 +47,15 @@ private:
     // text for the time part of /status
     String (*timeStatus)() = nullptr;
 
+    // JSON for /api/status and the start page
+    String (*statusJson)() = nullptr;
+
     // Paths
     static constexpr const char *PATH_WIFI_SETUP = "/setup";    // AP mode WiFi form
     static constexpr const char *PATH_STATUS = "/status";       // STA
     static constexpr const char *PATH_CONFIGURE = "/configure"; // STA
     static constexpr const char *PATH_UPDATE = "/update";       // STA
+    static constexpr const char *PATH_API_STATUS = "/api/status"; // STA
 
     // --- helpers ---
     bool hasStoredWiFi() const;
@@ -73,7 +77,7 @@ private:
 
     void retryStoredNetwork();
     void setupAPHandlers();  // /, /setup
-    void setupSTAHandlers(); // /status, /configure, /
+    void setupSTAHandlers(); // /, /api/status, /status, /configure
     void handleSettings();
     const char *readSettingsForm(ApplicationConfigData &d);
 
@@ -92,6 +96,7 @@ public:
     // provides the time lines for /status
     // call before initialize()
     void setTimeStatusProvider(String (*provider)()) { timeStatus = provider; }
+    void setStatusJsonProvider(String (*provider)()) { statusJson = provider; }
 
     // Called while a firmware update is written, from inside loop(): the
     // main loop does not run then. total can be the free space, not the

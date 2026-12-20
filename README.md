@@ -444,7 +444,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 | Sensor views | Temperature, humidity and pressure with font 2. |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
-| Web UI | Status page with logs. Settings page: time zone, brightness, night dimming, view durations, location. |
+| Web UI | Start page with live values and 24 h charts, JSON API, log page. Settings page: time zone, brightness, night dimming, view durations, location. |
 | Firmware update | Over Wi-Fi: from a web page or from PlatformIO. Progress on the display. |
 | Storage | Wi-Fi and settings in EEPROM (flash). |
 | Platforms | ESP8266 and ESP32 from one code base. |
@@ -620,8 +620,9 @@ sequenceDiagram
 |---|---|---|---|
 | AP | `/` | GET | Link to the setup page. |
 | AP | `/setup` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
-| Station | `/` | GET | Redirects to `/status`. |
-| Station | `/status` | GET | Time, time source, last NTP sync, saved location and the log history (plain text). |
+| Station | `/` | GET | Start page: time, sensor values, time source, drift, Wi-Fi signal, uptime, 24 h charts. Refreshes every 5 s. |
+| Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `history` has 64 samples, 22.5 min apart, oldest first). |
+| Station | `/status` | GET | Time, time source, last NTP sync, drift, saved location and the log history (plain text). |
 | Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations, location. POST checks all values and saves them; nothing is saved if one is invalid. |
 | Station | `/update` | GET, POST | Firmware update (login `admin` / `UPDATE_PASSWORD`). |
 | Station | UDP 8266 / 3232 | — | PlatformIO upload (`espota`), ESP8266 / ESP32. |
@@ -911,7 +912,8 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── ntp-time-source.*        Background SNTP
 │   ├── rtc-store.*              Time snapshot in RTC memory
 │   ├── env-sensor.*             AHT20 + BMP280
-│   ├── wifi-portal.*            Wi-Fi, web pages, mDNS
+│   ├── wifi-portal.*            Wi-Fi, web pages, mDNS, firmware update
+│   ├── dashboard-page.h         Start page (HTML + script, in flash)
 │   ├── application-config.*     Settings in EEPROM
 │   └── logger.h                 Serial log with history
 ├── lib/                         Hardware-independent code: no Arduino, tested on the PC
@@ -955,7 +957,7 @@ python3 docs/make_images.py .
 
 - [ ] Port to Arduino-ESP32 3.x (new timer API).
 - [ ] Weather view (location is already stored).
-- [ ] 24 h sensor graph (history is already collected).
+- [x] 24 h sensor charts on the start page.
 - [x] Brightness control on the web page, with night dimming.
 - [x] Time zone setting in the web UI.
 - [ ] Brightness from a light sensor.
