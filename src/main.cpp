@@ -34,13 +34,14 @@ TimeKeeper timeKeeper(clk, ntp);
 
 EnvSensorAHT20BMP280 sensor;
 
-ViewCycle views(VIEW_SECONDS, VIEW_COUNT);
+ViewCycle views(config.get().viewSeconds, VIEW_COUNT);
 
 uint8_t lastSecond = 0;
 uint8_t lastQuarter = 0;
 
 void drawClock(const tm &t);
 void drawValue(const char *label, float value, bool decimals, const char *unit);
+void updateBrightness(const tm &t);
 String timeStatus();
 
 static String hhmm(const tm &t)
@@ -55,13 +56,15 @@ void setup()
   Serial.begin(SERIAL_BAUD);
   logger.initialize(Serial);
 
+  config.initialize();
+
   displayDriver.begin();
-  displayDriver.setBrightness(DISPLAY_BRIGHTNESS);
+  displayDriver.setBrightness(config.get().brightness);
   displayDriver.putText("WiFi", &font2, 0, 0, 4);
   displayDriver.update();
 
   // local time rule for the display, also before the first NTP sync
-  setenv("TZ", TIME_ZONE, 1);
+  setenv("TZ", config.get().timeZone, 1);
   tzset();
 
   clk.initialize();
@@ -71,12 +74,11 @@ void setup()
   else
     logger.warn("Time unknown until the first NTP sync");
 
-  config.initialize();
   portal.setTimeStatusProvider(timeStatus);
   portal.initialize();
 
   // non-blocking: the SDK syncs in the background when Wi-Fi is up
-  ntp.begin(TIME_ZONE, NTP_SERVER);
+  ntp.begin(config.get().timeZone, NTP_SERVER);
 
   sensor.initialize();
 }
@@ -97,6 +99,7 @@ void loop()
     lastSecond = t.tm_sec;
     sensor.update();
     views.tick();
+    updateBrightness(t);
 
     // keep the time over software resets
     if (timeKeeper.isTimeKnown())
@@ -154,6 +157,16 @@ void drawClock(const tm &t)
     for (uint16_t i = 0; i < filled; i++)
       displayDriver.setPixel(i, 34, true);
   }
+}
+
+// the night brightness in the night hours, if the time is known
+void updateBrightness(const tm &t)
+{
+  const ApplicationConfigData &c = config.get();
+  const bool night = timeKeeper.isTimeKnown() && isInHours(t.tm_hour, c.nightFromHour, c.nightToHour);
+  const uint8_t level = night ? c.nightBrightness : c.brightness;
+  if (level != displayDriver.getBrightness())
+    displayDriver.setBrightness(level);
 }
 
 // "<label><value><unit>", "--" for an unknown (NaN) value

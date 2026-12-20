@@ -64,6 +64,44 @@ static OldRecordV1 sealV1(const OldData &d)
     return r;
 }
 
+// version 2: the same header, 108 bytes of data (ssid[33] .. weatherLon), checksum
+struct OldRecordV2
+{
+    uint32_t magic;
+    uint16_t version;
+    uint16_t size;
+    char ssid[33];
+    char password[64];
+    float weatherLat;
+    float weatherLon;
+    uint32_t checksum;
+};
+static_assert(sizeof(OldRecordV2) == 120, "version 2 layout");
+
+static uint32_t fnv(const void *data, size_t n)
+{
+    uint32_t h = 2166136261u;
+    const uint8_t *p = (const uint8_t *)data;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+static OldRecordV2 sealV2(const char *ssid, const char *password, float lat, float lon)
+{
+    OldRecordV2 r;
+    memset(&r, 0, sizeof(r));
+    r.magic = 0xC10C5E77;
+    r.version = 2;
+    r.size = sizeof(OldRecordV2);
+    strcpy(r.ssid, ssid);
+    strcpy(r.password, password);
+    r.weatherLat = lat;
+    r.weatherLon = lon;
+    r.checksum = fnv(&r, offsetof(OldRecordV2, checksum));
+    return r;
+}
+
 static std::vector<uint8_t> eepromWith(const void *data, size_t n, uint8_t fill = 0xFF)
 {
     std::vector<uint8_t> e(512, fill);
@@ -195,6 +233,171 @@ TEST(ConfigRecord, tooShortBufferGivesDefaults)
     StoredConfig rec = sealConfig(sample());
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig((const uint8_t *)&rec, sizeof(rec) - 1, out), ConfigLoadResult::Defaults);
+}
+
+TEST(ConfigRecord, version2RecordKeepsItsFieldsAndGetsNewDefaults)
+{
+    OldRecordV2 old = sealV2("Дім", "secret123", 50.45f, 30.52f);
+    std::vector<uint8_t> e = eepromWith(&old, sizeof(old));
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
+    EXPECT_STREQ(out.ssid, "Дім");
+    EXPECT_STREQ(out.password, "secret123");
+    EXPECT_FLOAT_EQ(out.weatherLat, 50.45f);
+    EXPECT_FLOAT_EQ(out.weatherLon, 30.52f);
+
+    // the 0xFF bytes after the old record are not read as new fields
+    ApplicationConfigData defaults;
+    configDefaults(defaults);
+    EXPECT_STREQ(out.timeZone, defaults.timeZone);
+    EXPECT_EQ(out.brightness, defaults.brightness);
+    EXPECT_EQ(out.nightFromHour, defaults.nightFromHour);
+    EXPECT_EQ(memcmp(out.viewSeconds, defaults.viewSeconds, sizeof(out.viewSeconds)), 0);
+}
+
+TEST(ConfigRecord, damagedVersion2RecordIsNotTrusted)
+{
+    OldRecordV2 old = sealV2("HomeNet", "secret123", 1.0f, 2.0f);
+    old.password[0] ^= 1;
+    std::vector<uint8_t> e = eepromWith(&old, sizeof(old));
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
+}
+
+TEST(ConfigRecord, longerRecordFromANewerFirmwareKeepsKnownFields)
+{
+    // a newer firmware appended 8 bytes of fields
+    StoredConfig rec = sealConfig(sample());
+    std::vector<uint8_t> bytes(sizeof(rec) + 8, 0xAB);
+    memcpy(bytes.data(), &rec, offsetof(StoredConfig, checksum));
+    const uint16_t version = 4, size = (uint16_t)bytes.size();
+    memcpy(bytes.data() + 4, &version, 2);
+    memcpy(bytes.data() + 6, &size, 2);
+    const uint32_t c = fnv(bytes.data(), size - 4);
+    memcpy(bytes.data() + size - 4, &c, 4);
+
+    std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
+    EXPECT_STREQ(out.ssid, "HomeNet");
+    EXPECT_STREQ(out.timeZone, sample().timeZone);
+}
+
+TEST(ConfigRecord, recordSizeBeyondTheBufferIsRejected)
+{
+    OldRecordV2 old = sealV2("HomeNet", "secret123", 1.0f, 2.0f);
+    old.size = 600;
+    std::vector<uint8_t> e = eepromWith(&old, sizeof(old));
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
+}
+
+TEST(ConfigRecord, newFieldsRoundTrip)
+{
+    ApplicationConfigData d = sample();
+    strcpy(d.timeZone, "CET-1CEST,M3.5.0,M10.5.0/3");
+    d.brightness = 9;
+    d.nightBrightness = 1;
+    d.nightFromHour = 22;
+    d.nightToHour = 7;
+    const uint8_t views[VIEW_COUNT] = {30, 0, 5, 0};
+    memcpy(d.viewSeconds, views, sizeof(views));
+
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
+    EXPECT_EQ(memcmp(&out, &d, sizeof(d)), 0);
+}
+
+TEST(ConfigRecord, invalidNewFieldsGetDefaults)
+{
+    ApplicationConfigData d = sample();
+    memset(d.timeZone, 'A', sizeof(d.timeZone)); // not terminated
+    d.brightness = 16;
+    d.nightToHour = 24;
+    memset(d.viewSeconds, 0, sizeof(d.viewSeconds));
+
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
+    ApplicationConfigData out, defaults;
+    configDefaults(defaults);
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
+    EXPECT_STREQ(out.ssid, "HomeNet"); // the valid fields stay
+    EXPECT_STREQ(out.timeZone, defaults.timeZone);
+    EXPECT_EQ(out.brightness, defaults.brightness);
+    EXPECT_EQ(out.nightToHour, defaults.nightToHour);
+    EXPECT_EQ(memcmp(out.viewSeconds, defaults.viewSeconds, sizeof(out.viewSeconds)), 0);
+    EXPECT_EQ(settingsError(out), nullptr);
+}
+
+TEST(ConfigValidation, defaultsAreValid)
+{
+    ApplicationConfigData d;
+    configDefaults(d);
+    EXPECT_EQ(settingsError(d), nullptr);
+}
+
+TEST(ConfigValidation, settingsError)
+{
+    ApplicationConfigData d = sample();
+    d.brightness = 16;
+    EXPECT_NE(settingsError(d), nullptr);
+    d = sample();
+    d.nightFromHour = 24;
+    EXPECT_NE(settingsError(d), nullptr);
+    d = sample();
+    strcpy(d.timeZone, "");
+    EXPECT_NE(settingsError(d), nullptr);
+    d = sample();
+    d.weatherLat = 91.0f;
+    EXPECT_NE(settingsError(d), nullptr);
+    d = sample();
+    memset(d.viewSeconds, 0, sizeof(d.viewSeconds));
+    EXPECT_NE(settingsError(d), nullptr);
+    d.viewSeconds[VIEW_PRESSURE] = 1;
+    EXPECT_EQ(settingsError(d), nullptr);
+}
+
+TEST(ConfigValidation, timeZone)
+{
+    EXPECT_TRUE(isValidTimeZone("UTC0"));
+    EXPECT_TRUE(isValidTimeZone("EET-2EEST,M3.5.0/3,M10.5.0/4"));
+    EXPECT_TRUE(isValidTimeZone("<+03>-3"));
+    EXPECT_TRUE(isValidTimeZone("IST-5:30"));
+    EXPECT_TRUE(isValidTimeZone("AEST-10AEDT,M10.1.0,M4.1.0/3"));
+
+    EXPECT_FALSE(isValidTimeZone(""));
+    EXPECT_FALSE(isValidTimeZone("UTC"));            // no offset
+    EXPECT_FALSE(isValidTimeZone("-3"));             // no name
+    EXPECT_FALSE(isValidTimeZone("CET-1 CEST"));     // space
+    EXPECT_FALSE(isValidTimeZone("CET-1;"));         // not TZ syntax
+    EXPECT_FALSE(isValidTimeZone("<+03-3"));         // unclosed quoted name
+    EXPECT_FALSE(isValidTimeZone("CET>-1"));
+    EXPECT_FALSE(isValidTimeZone("CET-1'"));
+    EXPECT_FALSE(isValidTimeZone(std::string(47, 'A').append("1").c_str())); // too long
+}
+
+TEST(ConfigValidation, parseNumber)
+{
+    uint8_t v = 99;
+    EXPECT_TRUE(parseNumber("0", 15, v));
+    EXPECT_EQ(v, 0);
+    EXPECT_TRUE(parseNumber("15", 15, v));
+    EXPECT_EQ(v, 15);
+    EXPECT_TRUE(parseNumber("255", 255, v));
+    EXPECT_EQ(v, 255);
+
+    v = 99;
+    EXPECT_FALSE(parseNumber("16", 15, v));
+    EXPECT_FALSE(parseNumber("", 15, v));
+    EXPECT_FALSE(parseNumber("-1", 15, v));
+    EXPECT_FALSE(parseNumber("+1", 15, v));
+    EXPECT_FALSE(parseNumber("1.5", 15, v));
+    EXPECT_FALSE(parseNumber("1 ", 15, v));
+    EXPECT_FALSE(parseNumber("0001", 255, v));
+    EXPECT_FALSE(parseNumber("256", 255, v));
+    EXPECT_EQ(v, 99);
 }
 
 TEST(ConfigValidation, ssid)

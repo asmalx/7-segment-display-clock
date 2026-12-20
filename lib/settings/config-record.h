@@ -3,20 +3,36 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "settings-defaults.h"
+
 /*
 Settings stored in EEPROM (no Arduino dependency).
 
-A record has a magic number, a version and a checksum. A blank (0xFF) or
-damaged EEPROM is detected and gives default settings, so the device
-starts the Wi-Fi setup instead of reading garbage as a network name.
+A record has a magic number, a version, its size and a checksum at its
+end. A blank (0xFF) or damaged EEPROM is detected and gives default
+settings, so the device starts the Wi-Fi setup instead of reading garbage
+as a network name.
+
+New fields are only added at the end of ApplicationConfigData. A shorter
+record from an older firmware (version 2 or later) is then still valid:
+its fields are read, the new ones get their defaults.
 */
 
 struct ApplicationConfigData {
+    // version 2
     char ssid[33];       // up to 32 bytes (Wi-Fi limit), UTF-8
     char password[64];
 
     float weatherLat;
     float weatherLon;
+
+    // version 3
+    char timeZone[48];   // POSIX TZ rule
+    uint8_t brightness;  // 0..15
+    uint8_t nightBrightness;
+    uint8_t nightFromHour; // 0..23; from == to: no night dimming
+    uint8_t nightToHour;
+    uint8_t viewSeconds[VIEW_COUNT]; // 0 = view not shown
 };
 
 struct StoredConfig {
@@ -27,7 +43,7 @@ struct StoredConfig {
     uint32_t checksum;
 };
 
-// default settings: no Wi-Fi, location 0/0
+// default settings: no Wi-Fi, location 0/0, settings-defaults.h
 void configDefaults(ApplicationConfigData &out);
 
 // fills magic, version, size and checksum
@@ -35,7 +51,7 @@ StoredConfig sealConfig(const ApplicationConfigData &data);
 
 enum class ConfigLoadResult : uint8_t {
     Valid,     // record intact
-    Migrated,  // older format (version 1 record, or no header at all), accepted
+    Migrated,  // older format (an older or version 1 record, or no header at all), accepted
     Defaults,  // blank or damaged: defaults used
 };
 
@@ -56,3 +72,13 @@ bool isValidPassword(const char *password);
 
 // strict decimal number such as "50.45" or "-3.7"; false for text, empty, NaN
 bool parseCoordinate(const char *text, float &out);
+
+// strict whole number 0..max, such as "12"; false for text, empty, signs
+bool parseNumber(const char *text, uint8_t max, uint8_t &out);
+
+// a POSIX TZ rule such as "CET-1CEST,M3.5.0,M10.5.0/3": 3..47 characters
+// from the TZ syntax, starting with a zone name
+bool isValidTimeZone(const char *tz);
+
+// nullptr if all settings are valid, else a message for the user
+const char *settingsError(const ApplicationConfigData &d);

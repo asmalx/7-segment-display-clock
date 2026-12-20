@@ -11,12 +11,13 @@ void ApplicationConfig::initialize()
 {
     EEPROM.begin(EEPROM_SIZE);
 
-    uint8_t raw[sizeof(StoredConfig)];
-    for (size_t i = 0; i < sizeof(raw); i++)
+    // the whole area: a record from a newer firmware can be longer
+    uint8_t raw[EEPROM_SIZE];
+    for (int i = 0; i < EEPROM_SIZE; i++)
         raw[i] = EEPROM.read(EEPROM_ADDR + i);
 
     if (loadConfig(raw, sizeof(raw), data) == ConfigLoadResult::Migrated)
-        save(); // write the new record format once
+        save(); // write the current record format once
 }
 
 void ApplicationConfig::save()
@@ -24,11 +25,6 @@ void ApplicationConfig::save()
     StoredConfig record = sealConfig(data);
     EEPROM.put(EEPROM_ADDR, record);
     EEPROM.commit();
-}
-
-ApplicationConfigData &ApplicationConfig::get()
-{
-    return data;
 }
 
 void ApplicationConfig::setWiFi(const char *ssid, const char *password)
@@ -42,12 +38,12 @@ void ApplicationConfig::setWiFi(const char *ssid, const char *password)
     save();
 }
 
-bool ApplicationConfig::setWeather(float lat, float lon)
+const char *ApplicationConfig::update(const ApplicationConfigData &candidate)
 {
-    if (!isValidLocation(lat, lon))
-        return false;
-    data.weatherLat = lat;
-    data.weatherLon = lon;
+    const char *error = settingsError(candidate);
+    if (error)
+        return error;
+    data = candidate;
     save();
-    return true;
+    return nullptr;
 }

@@ -66,6 +66,8 @@ private:
     void retryStoredNetwork();
     void setupAPHandlers();  // /, /setup
     void setupSTAHandlers(); // /status, /configure, /
+    void handleSettings();
+    const char *readSettingsForm(ApplicationConfigData &d);
 
 public:
     WifiPortal(ApplicationConfig &cfg, Logger &log)
