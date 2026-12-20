@@ -419,9 +419,9 @@ The pins come from [`src/main.cpp`](src/main.cpp), [`src/max7219driver.cpp`](src
 
 | Feature | Details |
 |---|---|
-| Clock | Large `HH:MM` with font 1. Seconds bar on the bottom row. |
+| Clock | Large `HH:MM` with font 1. Seconds bar on the bottom row. `--:--` while the time is unknown. |
 | Sensor views | Temperature, humidity and pressure with font 2. |
-| Time sync | NTP (`pool.ntp.org`). A hardware timer keeps the time between syncs. |
+| Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
 | Web UI | Status page with logs, settings page. |
 | Storage | Wi-Fi and settings in EEPROM (flash). |
@@ -464,7 +464,10 @@ flowchart TB
 | `Max7219Driver` | `max7219driver.*`, `imax7219driver.h` | Raw SPI: `beginData()`, `sendData(addr, value)`, `endData()`. |
 | `SegmentDisplayDriver` | `driver.*` | Bitmap buffer, pixel → segment encoding, chip configuration, frame output. |
 | `Font` | `fonts.*`, `font.h` | Reads glyphs from flash and draws them into the bitmap. |
-| `HardwareClock` | `clock.*` | Keeps epoch time with a 250 ms timer tick. |
+| `HardwareClock` | `clock.*` | Keeps UTC time with a 250 ms timer tick, gives local time. |
+| `TimeKeeper` | `time-keeper.*` | Sets the clock only from a valid NTP time or snapshot. No Arduino dependency. |
+| `NtpTimeSource` | `ntp-time-source.*` | Background SNTP, reports each completed sync. |
+| RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory over software resets. |
 | `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, 16-sample moving average, 24 h history (64 points). |
 | `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS, NTP. |
 | `ApplicationConfig` | `application-config.*` | Stores Wi-Fi and location in EEPROM. |
@@ -509,9 +512,9 @@ The main loop runs every 50 ms.
 |---|---|
 | Every loop (50 ms) | Handle HTTP requests. Read the clock. |
 | Every 250 ms (timer tick) | Draw the current view, send the frame (control registers + digits). |
-| Every second | Read the sensors. Count view time. |
+| Every second | Read the sensors. Count view time. Save a time snapshot to RTC memory. |
 | End of view time | Go to the next view. |
-| Minute 0, 10, 20 … (when not synced) | Try NTP sync. |
+| Every loop | Check for a completed NTP sync. Set the clock only if the time is valid. |
 
 | View | Content | Font | Duration |
 |---|---|---|---|
@@ -550,7 +553,7 @@ sequenceDiagram
     participant R as Home router
     C->>C: Read Wi-Fi from EEPROM
     alt No Wi-Fi stored or connect fails (15 s)
-        C->>C: Start access point "ClockSetup"
+        C->>C: Start access point "ClockSetup"<br/>(keep retrying the stored network in the background)
         P->>C: Connect to "ClockSetup" (password 11111111)
         P->>C: Open http://192.168.4.1/setup
         P->>C: Send SSID and password
@@ -578,7 +581,7 @@ sequenceDiagram
 | AP | `/` | GET | Link to the setup page. |
 | AP | `/setup` | GET | Wi-Fi form. With `?s=<ssid>&p=<password>`: saves and restarts. |
 | Station | `/` | GET | Redirects to `/status`. |
-| Station | `/status` | GET | Time, saved location and the log history (plain text). |
+| Station | `/status` | GET | Time, time source, last NTP sync, saved location and the log history (plain text). |
 | Station | `/configure` | GET | Location form. With `?lat=<value>&lon=<value>`: saves the values. |
 
 ### 7.8 Stored settings (EEPROM)
@@ -593,10 +596,36 @@ sequenceDiagram
 
 > Latitude and longitude are stored, but the firmware does not use them yet (weather is planned).
 
-### 7.9 Time zone
+### 7.9 Time keeping
 
-The time zone is fixed in `EthernetClient::fetchTime()` ([`src/web-client.cpp`](src/web-client.cpp)): `EET-2EEST` plus a manual +2 h correction.
-To use a different zone, edit this function. See [Known issues](#12-known-issues-and-roadmap).
+The clock has no RTC chip. It keeps the time with a 250 ms timer and corrects it from NTP.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Unknown: power on
+    [*] --> Restored: software reset,<br/>valid snapshot in RTC memory
+    Unknown --> Synced: valid NTP time
+    Restored --> Synced: valid NTP time
+    Synced --> Synced: valid NTP time (about every hour)
+    note right of Unknown: display shows --:--
+```
+
+| Rule | Details |
+|---|---|
+| Only valid time changes the clock | NTP results must be between 2024-01-01 and 2099-12-31 (UTC). Other values are rejected and counted. |
+| No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets or changes it. |
+| No blocking | SNTP runs in the background. The main loop never waits for the network. |
+| Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or restart, the time comes back from it. A power loss clears it. |
+| Wi-Fi lost at boot | The setup access point starts, and the stored network is retried in the background. The first sync happens as soon as the network is back. |
+
+**Time zone.** Set `TIME_ZONE` in [`src/main.cpp`](src/main.cpp). It is a POSIX TZ rule with daylight saving time:
+
+| Region | `TIME_ZONE` |
+|---|---|
+| Eastern Europe (default) | `EET-2EEST,M3.5.0/3,M10.5.0/4` |
+| Central Europe | `CET-1CEST,M3.5.0,M10.5.0/3` |
+| United Kingdom | `GMT0BST,M3.5.0/1,M10.5.0` |
+| US Eastern | `EST5EDT,M3.2.0,M11.1.0` |
 
 ---
 
@@ -755,6 +784,8 @@ The tested code depends only on interfaces. Test doubles replace the hardware:
 |---|---|---|
 | `IMax7219Driver` | `Max7219Driver` (SPI) | `RecordingMax7219`: records every SPI burst |
 | `IFont` | `Font` (flash bitmaps) | `SolidFont`: solid rectangles |
+| `IEpochClock` | `HardwareClock` (timer) | `FakeClock` |
+| `ITimeSource` | `NtpTimeSource` (SNTP) | `FakeTimeSource`: queued sync results, empty = no network |
 
 ```bash
 pio test -e native
@@ -766,6 +797,7 @@ pio test -e native
 | Frame output | 8 bursts per frame, chip data in buffer order, `clear()` sends nothing. |
 | Digit addressing | Every digit has its own buffer index. Board and chip order follow the schematic. |
 | Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
+| Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 
 ### Continuous integration
 
@@ -789,7 +821,10 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── max7219driver.*          SPI driver for the MAX7219 chain
 │   ├── imax7219driver.h         Driver interface (for mocks)
 │   ├── font.h, fonts.*          Font interface and the two built-in fonts
-│   ├── clock.*                  250 ms timer clock
+│   ├── clock.*                  250 ms timer clock (UTC)
+│   ├── time-keeper.*            Time validation and sync rules (no Arduino dependency)
+│   ├── ntp-time-source.*        Background SNTP
+│   ├── rtc-store.*              Time snapshot in RTC memory
 │   ├── climateSensor.*          AHT20 + BMP280
 │   ├── IClimateSensor.h         Sensor interface
 │   ├── web-client.*             Wi-Fi, web UI, NTP
@@ -823,7 +858,6 @@ python3 docs/make_images.py .
 | Area | Issue |
 |---|---|
 | Fonts | `drawSymbol()` returns the wrong "fits" value and does not draw the last row and column. A space or non-ASCII character reads outside the font table. |
-| Time | `setup()` sets the clock from an uninitialized value. The NTP retry logic does not count hours. The time zone uses a manual +2 h correction. |
 | Config | A new (empty) EEPROM is read as a stored Wi-Fi network. |
 | Logger | A log line longer than 5 KB causes an endless loop. |
 | Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. |

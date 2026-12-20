@@ -66,7 +66,10 @@ void EthernetClient::startAP()
     WiFi.disconnect(true, true);
     delay(100);
 
-    WiFi.mode(WIFI_AP);
+    // With stored credentials, keep trying to connect as a station while
+    // the setup AP runs. Time sync starts as soon as the network is back.
+    const bool retrySTA = hasStoredWiFi();
+    WiFi.mode(retrySTA ? WIFI_AP_STA : WIFI_AP);
     delay(50);
 
     const bool ok = WiFi.softAP(AP_SSID, AP_PASSWORD);
@@ -78,6 +81,14 @@ void EthernetClient::startAP()
     {
         IPAddress ip = WiFi.softAPIP();
         logger.info((String("AP: started, IP=") + ip.toString()).c_str());
+    }
+
+    if (retrySTA)
+    {
+        ApplicationConfigData &d = config.get();
+        WiFi.setAutoReconnect(true);
+        WiFi.begin(d.ssid, d.password);
+        logger.info("AP: station connection retries in the background");
     }
 
     // IMPORTANT: no mDNS in AP mode, it tends to break AP HTTP
@@ -200,18 +211,11 @@ void EthernetClient::setupSTAHandlers()
         String out;
         out.reserve(3000);
 
-        // time
-        struct tm now{};
-        if (fetchTime(now))
-        {
-            out += "Time: ";
-            out += fmt.formatTime(now);
-            out += "\n";
-        }
+        // time (from the running clock, no network access here)
+        if (timeStatus)
+            out += timeStatus();
         else
-        {
             out += "Time: unavailable\n";
-        }
 
         // weather lat/lon
         ApplicationConfigData &ac = config.get();
@@ -287,32 +291,4 @@ void EthernetClient::setupSTAHandlers()
         logger.info("STA: GET / → redirect /status");
         server.sendHeader("Location", PATH_STATUS);
         server.send(302, "text/plain", "Redirecting..."); });
-}
-
-// ================================
-// NTP
-// ================================
-bool EthernetClient::fetchTime(struct tm &out)
-{
-    logger.info("NTP: fetchTime()");
-
-    setenv("TZ", "EET-2EEST,M3.5.0/3,M10.5.0/4", 1);
-    tzset();
-    configTime(0, 0, "pool.ntp.org");
-
-    struct tm tmp{};
-    if (!getLocalTime(&tmp))
-    {
-        logger.warn("NTP: getLocalTime failed");
-        memset(&out, 0, sizeof(out));
-        return false;
-    }
-    tzset();
-    // TODO: fix timezone
-    tmp.tm_hour = tmp.tm_hour + 2;
-    out = tmp;
-    tzset();
-
-    logger.info("NTP: time fetched OK");
-    return true;
 }

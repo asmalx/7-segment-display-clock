@@ -21,6 +21,8 @@
 
 #endif
 
+#include <functional>
+
 #include "application-config.h"
 #include "logger.h"
 #include "formatter.h"
@@ -32,6 +34,9 @@ private:
     Logger &logger;
     WebServer_t server;
     DataFormatter fmt;
+
+    // text for the time part of /status
+    std::function<String()> timeStatus;
 
     // AP SSID/pass
     static constexpr const char *AP_SSID = "ClockSetup";
@@ -49,7 +54,7 @@ private:
     bool hasStoredWiFi() const;
     bool tryConnectSTA();    // only connects, no HTTP
     void startSTAHttp();     // STA HTTP + mDNS
-    void startAP();          // AP WiFi + HTTP
+    void startAP();          // AP WiFi + HTTP (and STA retry if WiFi is stored)
     void setupAPHandlers();  // /, /setup
     void setupSTAHandlers(); // /status, /configure, /
 
@@ -65,8 +70,8 @@ public:
     // must be called in main loop
     void loop();
 
-    // NTP fetch: returns true on success, false on failure
-    bool fetchTime(struct tm &out);
+    // provides the time lines for /status
+    void setTimeStatusProvider(std::function<String()> provider) { timeStatus = provider; }
 };
 
 #endif // WEB_CLIENT_H

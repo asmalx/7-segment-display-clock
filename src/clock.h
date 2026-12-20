@@ -2,13 +2,22 @@
 #include <Arduino.h>
 #include <time.h>
 
+#include "time-keeper.h"
+
 #if defined(ESP8266)
 #include <Ticker.h>
 #elif defined(ESP32)
 #include <driver/timer.h>
 #endif
 
-class HardwareClock {
+/*
+Software clock driven by a 250 ms timer.
+
+It keeps UTC seconds. getTime() converts to local time with the TZ rule
+set by setenv("TZ", ...) / configTime(). The clock is only changed by
+setEpoch(): see TimeKeeper.
+*/
+class HardwareClock : public IEpochClock {
 private:
     static HardwareClock* instance;
 
@@ -31,10 +40,17 @@ private:
 
 public:
     HardwareClock();
-    void initialize();
-    void begin(const tm& t);
 
+    // Starts the 250 ms timer. The time is unknown (epoch 0) until setEpoch().
+    void initialize();
+
+    // local time
     tm getTime();
+
+    // 0..3: quarter of the current second
     uint8_t event250millis();
-    void correctTime(const tm& t);
+
+    // IEpochClock: UTC seconds
+    time_t getEpoch() override;
+    void setEpoch(time_t utc) override;
 };
