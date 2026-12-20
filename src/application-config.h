@@ -7,20 +7,18 @@
 class ApplicationConfig {
 private:
     static const int EEPROM_ADDR = 0;
-    static const int EEPROM_SIZE = 512;   // enough for future expansions, but consider to extend
+    static const int EEPROM_SIZE = 512;
 
     ApplicationConfigData data;
-    ConfigLoadResult lastLoad = ConfigLoadResult::Defaults;
 
 public:
     ApplicationConfig();
 
-    void initialize();     // initializes EEPROM and loads stored data
-    void load();      // loads settings from EEPROM (defaults if blank or damaged)
-    void save();      // writes data to EEPROM
+    // loads the settings from EEPROM (defaults if blank or damaged)
+    void initialize();
+    void save();
 
     ApplicationConfigData& get();
-    ConfigLoadResult loadResult() const { return lastLoad; }
 
     void setWiFi(const char* ssid, const char* password);
 

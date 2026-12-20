@@ -1,6 +1,6 @@
 #include "application-config.h"
 
-static_assert(sizeof(StoredConfig) <= 512, "settings record does not fit into EEPROM");
+static_assert(sizeof(StoredConfig) <= 512, "settings record does not fit into EEPROM_SIZE");
 
 ApplicationConfig::ApplicationConfig()
 {
@@ -10,17 +10,12 @@ ApplicationConfig::ApplicationConfig()
 void ApplicationConfig::initialize()
 {
     EEPROM.begin(EEPROM_SIZE);
-    load();
-}
 
-void ApplicationConfig::load()
-{
     uint8_t raw[sizeof(StoredConfig)];
     for (size_t i = 0; i < sizeof(raw); i++)
         raw[i] = EEPROM.read(EEPROM_ADDR + i);
 
-    lastLoad = loadConfig(raw, sizeof(raw), data);
-    if (lastLoad == ConfigLoadResult::Migrated)
+    if (loadConfig(raw, sizeof(raw), data) == ConfigLoadResult::Migrated)
         save(); // write the new record format once
 }
 

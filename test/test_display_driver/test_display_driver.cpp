@@ -27,12 +27,10 @@ class RecordingMax7219 : public IMax7219Driver
 {
 public:
     int connects = 0;
-    int disconnects = 0;
     bool inBurst = false;
     std::vector<Burst> bursts;
 
     void connect() override { connects++; }
-    void disconnect() override { disconnects++; }
 
     void beginData() override
     {
@@ -45,13 +43,6 @@ public:
     {
         EXPECT_TRUE(inBurst) << "endData() called without beginData()";
         inBurst = false;
-    }
-
-    void sendByte(uint8_t address, uint8_t value) override
-    {
-        beginData();
-        sendData(address, value);
-        endData();
     }
 
     void sendData(uint8_t address, uint8_t value) override

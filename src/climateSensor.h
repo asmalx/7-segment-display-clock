@@ -1,6 +1,5 @@
 #pragma once
 
-#include "IClimateSensor.h"
 #include "ring-history.h"
 #include "sensor-filter.h"
 #include <Arduino.h>
@@ -19,7 +18,13 @@ Nothing here waits for a sensor: the AHT20 measurement is started in one
 update() and read in the next (1 s later). A sensor that stops answering
 cannot block the main loop.
 */
-class EnvSensorAHT20BMP280 : public IEnvSensor {
+struct EnvSample {
+    float temperature;   // Celsius
+    float humidity;      // percent
+    float pressure;      // hPa
+};
+
+class EnvSensorAHT20BMP280 {
 private:
     static const uint8_t SDA_PIN = 4;
     static const uint8_t SCL_PIN = 5;
@@ -53,18 +58,19 @@ private:
     void readBmp();
 
 public:
-    void initialize() override;
-    void update() override;
-    void reset() override;
+    void initialize();
+
+    // call once per second
+    void update();
 
     // NaN while unknown
-    float getTemperature() override { return temperature.value(); }
-    float getHumidity()    override { return humidity.value(); }
-    float getPressure()    override { return pressure.value(); }
+    float getTemperature() { return temperature.value(); }
+    float getHumidity()    { return humidity.value(); }
+    float getPressure()    { return pressure.value(); }
 
     bool isAhtReady() const { return ahtReady; }
     bool isBmpReady() const { return bmpReady; }
 
-    uint8_t historySize() override { return (uint8_t)history.size(); }
-    EnvSample getHistory(uint8_t idx) override;
+    // samples of the last 24 hours, at(0) is the oldest
+    const RingHistory<EnvSample, HISTORY> &getHistory() const { return history; }
 };

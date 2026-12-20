@@ -7,7 +7,6 @@
 #include "logger.h"
 #include "application-config.h"
 #include "web-client.h"
-#include "formatter.h"
 #include "climateSensor.h"
 
 #include "clock.h"
@@ -24,15 +23,12 @@ static const char *NTP_SERVER = "pool.ntp.org";
 Font font1 = Font(fontBitmap1, fontOffsets1, 33);
 Font font2 = Font(fontBitmap2, fontOffsets2, 33);
 
-SPISettings settings = SPISettings(500000, MSBFIRST, SPI_MODE0);
-
-Max7219Driver chipDriver = Max7219Driver(settings, 16, 14, 19, 23);
+Max7219Driver chipDriver = Max7219Driver(SPISettings(500000, MSBFIRST, SPI_MODE0), 16, 14, 19, 23);
 SegmentDisplayDriver displayDriver = SegmentDisplayDriver(&chipDriver);
 
-SimpleSerialLogger logger(false);
+Logger logger;
 ApplicationConfig config;
 EthernetClient client(config, logger);
-DataFormatter fmt;
 HardwareClock clk;
 NtpTimeSource ntp;
 TimeKeeper timeKeeper(clk, ntp);
@@ -45,26 +41,27 @@ const uint8_t viewSeconds[VIEW_COUNT] = {60, 10, 10, 5};
 ViewCycle views(viewSeconds, VIEW_COUNT);
 
 uint8_t lastSecond = 0;
+uint8_t lastQuarter = 0;
 
-uint8_t passed250millis = 0;
-
-void updateSecondsBar(tm t);
-void putClockText(const char *text);
+void drawClock(const tm &t);
+void drawValue(const char *label, float value, bool decimals, const char *unit);
 String timeStatus();
+
+static String hhmm(const tm &t)
+{
+  char buf[6];
+  strftime(buf, sizeof(buf), "%H:%M", &t);
+  return buf;
+}
 
 void setup()
 {
-
   Serial.begin(74880);
-
-  Serial.println("Hello, starting init...");
-  displayDriver.begin();
-  displayDriver.clear();
-  displayDriver.putText("WiFi", &font2, 0, 0, 4);
-
-  displayDriver.update();
-
   logger.initialize(Serial);
+
+  displayDriver.begin();
+  displayDriver.putText("WiFi", &font2, 0, 0, 4);
+  displayDriver.update();
 
   // local time rule for the display, also before the first NTP sync
   setenv("TZ", TIME_ZONE, 1);
@@ -87,27 +84,21 @@ void setup()
   sensor.initialize();
 }
 
-
 void loop()
 {
   client.loop();
 
   // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
   if (timeKeeper.loop(millis()))
-  {
-    String msg = "NTP: time synced, ";
-    msg += fmt.formatTime(clk.getTime());
-    logger.info(msg.c_str());
-  }
+    logger.info("NTP: time synced, " + hhmm(clk.getTime()));
 
-  tm t = clk.getTime();
-  uint8_t pass = clk.event250millis();
+  const tm t = clk.getTime();
 
-  // every sec
+  // every second
   if (lastSecond != t.tm_sec)
   {
-    sensor.update();
     lastSecond = t.tm_sec;
+    sensor.update();
     views.tick();
 
     // keep the time over software resets
@@ -115,48 +106,28 @@ void loop()
       saveTimeSnapshot(timeKeeper.snapshot());
   }
 
-  // every 250milis
-  if (passed250millis != pass)
+  // every 250 ms
+  const uint8_t quarter = clk.event250millis();
+  if (lastQuarter != quarter)
   {
-    passed250millis = pass;
+    lastQuarter = quarter;
     displayDriver.clear();
 
-    const uint8_t viewMode = views.current();
-    if (viewMode == VIEW_CLOCK)
+    // sensor values are NaN while unknown
+    switch (views.current())
     {
-      if (timeKeeper.isTimeKnown())
-      {
-        String text = fmt.formatTime(t);
-        putClockText(text.c_str());
-        updateSecondsBar(t);
-      }
-      else
-      {
-        putClockText("--:--");
-      }
-    }
-    // sensor values are NaN while unknown: never convert NaN to int
-    if (viewMode == VIEW_TEMPERATURE)
-    {
-      float v = sensor.getTemperature();
-      String text = "t";
-      text += isnan(v) ? String("--") : String(v);
-      displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
-    }
-    if (viewMode == VIEW_HUMIDITY)
-    {
-      float v = sensor.getHumidity();
-      String text = "h";
-      text += isnan(v) ? String("--") : String(lroundf(v));
-      text += "%";
-      displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
-    }
-    if (viewMode == VIEW_PRESSURE)
-    {
-      float v = sensor.getPressure();
-      String text = "p";
-      text += isnan(v) ? String("--") : String(lroundf(v));
-      displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
+    case VIEW_CLOCK:
+      drawClock(t);
+      break;
+    case VIEW_TEMPERATURE:
+      drawValue("t", sensor.getTemperature(), true, "");
+      break;
+    case VIEW_HUMIDITY:
+      drawValue("h", sensor.getHumidity(), false, "%");
+      break;
+    case VIEW_PRESSURE:
+      drawValue("p", sensor.getPressure(), false, "");
+      break;
     }
 
     displayDriver.update();
@@ -164,34 +135,46 @@ void loop()
   delay(50);
 }
 
-// centered; the digits are proportional, so wide times ("00:00") get less spacing
-void putClockText(const char *text)
+// Centered "HH:MM" with a seconds bar below, "--:--" while the time is
+// unknown. The digits are proportional, so wide times ("00:00") get less
+// spacing.
+void drawClock(const tm &t)
 {
+  const bool known = timeKeeper.isTimeKnown();
+  const String text = known ? hhmm(t) : String("--:--");
+
   const uint16_t displayWidth = displayDriver.displayPixelsWidth();
   uint8_t spacing = 4;
-  while (spacing > 1 && SegmentDisplayDriver::textWidth(text, &font1, spacing) > displayWidth)
+  while (spacing > 1 && SegmentDisplayDriver::textWidth(text.c_str(), &font1, spacing) > displayWidth)
     spacing--;
-  const uint16_t width = SegmentDisplayDriver::textWidth(text, &font1, spacing);
+  const uint16_t width = SegmentDisplayDriver::textWidth(text.c_str(), &font1, spacing);
   const uint8_t x = width < displayWidth ? (displayWidth - width) / 2 : 0;
-  displayDriver.putText(text, &font1, x, 0, spacing);
+  displayDriver.putText(text.c_str(), &font1, x, 0, spacing);
+
+  if (known)
+  {
+    const uint16_t filled = (t.tm_sec * displayWidth + 30) / 60;
+    for (uint16_t i = 0; i < filled; i++)
+      displayDriver.setPixel(i, 34, true);
+  }
 }
 
-void updateSecondsBar(tm t)
+// "<label><value><unit>", "--" for an unknown (NaN) value
+void drawValue(const char *label, float value, bool decimals, const char *unit)
 {
-  uint8_t i = 0;
-  float filled = t.tm_sec * displayDriver.displayPixelsWidth() / 60.0;
-  while (filled > 0.5)
-  {
-    displayDriver.setPixel(i, 34, true);
-    filled -= 1.0;
-    i++;
-  }
+  String text = label;
+  if (isnan(value))
+    text += "--";
+  else
+    text += decimals ? String(value) : String(lroundf(value));
+  text += unit;
+  displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
 }
 
 String timeStatus()
 {
   String out = "Time: ";
-  out += timeKeeper.isTimeKnown() ? fmt.formatTime(clk.getTime()) : String("unknown");
+  out += timeKeeper.isTimeKnown() ? hhmm(clk.getTime()) : String("unknown");
   out += "\nTime source: ";
   switch (timeKeeper.state())
   {

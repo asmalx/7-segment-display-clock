@@ -20,16 +20,6 @@ Max7219Driver::Max7219Driver(const SPISettings spiSettings,
 #endif
 }
 
-Max7219Driver::~Max7219Driver() {
-#if defined(ESP32)
-    hspi->end();
-    delete hspi;
-#else
-    // On ESP8266 do not delete global SPI instance
-    hspi->end();
-#endif
-}
-
 void Max7219Driver::connect() {
 #if defined(ESP32)
     hspi->begin(clk, mi, mo, mCS);
@@ -41,10 +31,6 @@ void Max7219Driver::connect() {
     digitalWrite(mCS, HIGH);
 }
 
-void Max7219Driver::disconnect() {
-    hspi->end();
-}
-
 void Max7219Driver::beginData() {
     hspi->beginTransaction(settings);
     digitalWrite(mCS, LOW);
@@ -54,12 +40,6 @@ void Max7219Driver::endData() {
     digitalWrite(mCS, HIGH);
     delayMicroseconds(1);
     hspi->endTransaction();
-}
-
-void Max7219Driver::sendByte(uint8_t digitAddress, uint8_t value) {
-    beginData();
-    sendData(digitAddress, value);
-    endData();
 }
 
 void Max7219Driver::sendData(uint8_t digitAddress, uint8_t value) {

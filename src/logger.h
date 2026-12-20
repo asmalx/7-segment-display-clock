@@ -1,57 +1,38 @@
-// Logger.h
 #pragma once
-#include "Arduino.h"
+#include <Arduino.h>
 #include "log-history.h"
 
+// Writes log lines to the serial port and keeps the newest 5 KB for the
+// web page.
 class Logger
 {
 public:
-    virtual void info(const char *msg) = 0;
-    virtual void warn(const char *msg) = 0;
-    virtual void error(const char *msg) = 0;
+    static constexpr size_t HISTORY_BYTES = 5 * 1024;
 
-    // newest log lines, oldest first; nullptr if there is no history
-    virtual const char *getHistory() = 0;
-    virtual uint16_t historySize() = 0;
-};
+    void initialize(Print &out) { serial = &out; }
 
-class NullLogger : public Logger
-{
-public:
-    void info(const char *msg) override {}
-    void warn(const char *msg) override {}
-    void error(const char *msg) override {}
+    void info(const char *msg) { write("[INFO] ", msg); }
+    void warn(const char *msg) { write("[WARN] ", msg); }
+    void error(const char *msg) { write("[ERROR] ", msg); }
 
-    const char *getHistory() override { return nullptr; }
-    uint16_t historySize() override { return 0; };
-};
+    void info(const String &msg) { info(msg.c_str()); }
+    void warn(const String &msg) { warn(msg.c_str()); }
+    void error(const String &msg) { error(msg.c_str()); }
 
-class SimpleSerialLogger : public Logger
-{
+    // newest log lines, oldest first
+    const char *getHistory() const { return history.c_str(); }
+
 private:
-    static constexpr size_t LOG_HISTORY_CAPACITY_BYTES = 5 * 1024;
+    Print *serial = nullptr;
+    LogHistory<HISTORY_BYTES> history;
 
-    // optional ANSI colors
-    static constexpr const char *GREEN  = "\033[32m";
-    static constexpr const char *YELLOW = "\033[33m";
-    static constexpr const char *RED    = "\033[31m";
-    static constexpr const char *RESET  = "\033[0m";
-
-    LogHistory<LOG_HISTORY_CAPACITY_BYTES> history;
-    HardwareSerial* hs;
-    bool useColor;
-
-    void appendHistory(const char* line);
-
-public:
-    explicit SimpleSerialLogger(bool enableColor = true);
-
-    void initialize(HardwareSerial& serial);
-
-    void info(const char *msg) override;
-    void warn(const char *msg) override;
-    void error(const char *msg) override;
-
-    const char* getHistory() override;
-    uint16_t historySize() override;
+    void write(const char *tag, const char *msg)
+    {
+        String line = tag;
+        line += msg;
+        line += '\n';
+        if (serial)
+            serial->print(line);
+        history.append(line.c_str());
+    }
 };
