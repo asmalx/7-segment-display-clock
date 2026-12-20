@@ -472,6 +472,16 @@ TEST(WifiNetworks, removeMovesTheOthersUp)
     EXPECT_EQ(settingsError(d), nullptr);
 }
 
+TEST(WifiNetworks, find)
+{
+    ApplicationConfigData d = sample();
+    addWifiNetwork(d, "Office", "");
+    EXPECT_EQ(findWifiNetwork(d, "HomeNet"), 0);
+    EXPECT_EQ(findWifiNetwork(d, "Office"), 1);
+    EXPECT_EQ(findWifiNetwork(d, "office"), -1);
+    EXPECT_EQ(findWifiNetwork(d, ""), -1);
+}
+
 TEST(WifiNetworks, connectOrderIsStrongestFoundFirst)
 {
     ApplicationConfigData d = sample(); // HomeNet
@@ -482,10 +492,11 @@ TEST(WifiNetworks, connectOrderIsStrongestFoundFirst)
     const char *found[] = {"Neighbour", "Phone", "HomeNet", "Office", "HomeNet"};
     const int32_t rssi[] = {-30, -70, -80, -50, -60}; // HomeNet twice: -60 counts
     uint8_t order[WIFI_NETWORKS];
-    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 5, order), 3u);
+    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 5, order), 4u);
     EXPECT_EQ(order[0], 1); // Office -50
     EXPECT_EQ(order[1], 0); // HomeNet -60
-    EXPECT_EQ(order[2], 2); // Phone -70; Hidden was not found
+    EXPECT_EQ(order[2], 2); // Phone -70
+    EXPECT_EQ(order[3], 3); // Hidden: not found, tried last
 }
 
 TEST(WifiNetworks, connectOrderKeepsTheStoredOrderForEqualSignals)
@@ -507,7 +518,8 @@ TEST(WifiNetworks, connectOrderWithNothingFoundOrNothingStored)
     const char *found[] = {"HomeNet"};
     const int32_t rssi[] = {-40};
     uint8_t order[WIFI_NETWORKS];
-    EXPECT_EQ(wifiConnectOrder(d, found, rssi, 0, order), 0u);
+    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 0, order), 1u); // still tried: may be hidden
+    EXPECT_EQ(order[0], 0);
     EXPECT_EQ(wifiConnectOrder(empty, found, rssi, 1, order), 0u);
 }
 

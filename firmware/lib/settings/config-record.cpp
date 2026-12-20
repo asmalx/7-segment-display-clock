@@ -166,7 +166,7 @@ static void sanitize(ApplicationConfigData &d)
     ApplicationConfigData defaults;
     configDefaults(defaults);
 
-    // a damaged network is dropped, the others move up
+    // a damaged or empty place is dropped, the networks after it move up
     for (size_t i = WIFI_NETWORKS; i-- > 0;)
     {
         WifiNetwork &n = wifiNetwork(d, i);
@@ -175,8 +175,6 @@ static void sanitize(ApplicationConfigData &d)
         if (!isValidSsid(n.ssid) || !isValidPassword(n.password))
             removeWifiNetwork(d, i);
     }
-    for (size_t i = wifiNetworkCount(d); i < WIFI_NETWORKS; i++)
-        memset(&wifiNetwork(d, i), 0, sizeof(WifiNetwork)); // also after a gap
     memset(d.reserved2, 0, sizeof(d.reserved2));
     if (!isTerminated(d.timeZone, sizeof(d.timeZone)) || !isValidTimeZone(d.timeZone))
         memcpy(d.timeZone, defaults.timeZone, sizeof(d.timeZone));
@@ -250,10 +248,8 @@ const char *addWifiNetwork(ApplicationConfigData &d, const char *ssid, const cha
     if (!isValidPassword(password))
         return "Password: empty (open network) or 8 to 63 characters.";
 
-    const size_t count = wifiNetworkCount(d);
-    size_t i = 0;
-    while (i < count && strcmp(wifiNetwork(d, i).ssid, ssid) != 0)
-        i++;
+    const int known = findWifiNetwork(d, ssid);
+    const size_t i = known >= 0 ? (size_t)known : wifiNetworkCount(d);
     if (i == WIFI_NETWORKS)
         return "All places are used: remove a network first.";
 
@@ -262,6 +258,14 @@ const char *addWifiNetwork(ApplicationConfigData &d, const char *ssid, const cha
     strcpy(n.ssid, ssid); // lengths checked above
     strcpy(n.password, password);
     return nullptr;
+}
+
+int findWifiNetwork(const ApplicationConfigData &d, const char *ssid)
+{
+    for (size_t i = 0; i < wifiNetworkCount(d); i++)
+        if (strcmp(wifiNetwork(d, i).ssid, ssid) == 0)
+            return (int)i;
+    return -1;
 }
 
 void removeWifiNetwork(ApplicationConfigData &d, size_t i)
@@ -293,6 +297,16 @@ size_t wifiConnectOrder(const ApplicationConfigData &d, const char *const *found
         for (; at > 0 && best[order[at - 1]] < best[i]; at--)
             order[at] = order[at - 1];
         order[at] = (uint8_t)i;
+    }
+
+    // not found: perhaps hidden, or missed by the scan
+    for (size_t i = 0; i < count; i++)
+    {
+        bool listed = false;
+        for (size_t k = 0; k < n; k++)
+            listed = listed || order[k] == i;
+        if (!listed)
+            order[n++] = (uint8_t)i;
     }
     return n;
 }

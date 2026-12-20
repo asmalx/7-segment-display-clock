@@ -57,13 +57,17 @@ size_t wifiNetworkCount(const ApplicationConfigData &d);
 // or a message for the user (nothing changed then).
 const char *addWifiNetwork(ApplicationConfigData &d, const char *ssid, const char *password);
 
+// the index of a stored network, -1 if not stored
+int findWifiNetwork(const ApplicationConfigData &d, const char *ssid);
+
 // removes network i; the ones after it move up
 void removeWifiNetwork(ApplicationConfigData &d, size_t i);
 
 /*
 The order to try the stored networks at startup: the ones a scan found,
-strongest signal first (a name found twice counts with its best signal).
-Returns how many indexes were written to `order`.
+strongest signal first (a name found twice counts with its best signal),
+then the others in stored order (a hidden network is not in a scan).
+Returns how many indexes were written to `order`: all stored networks.
 */
 size_t wifiConnectOrder(const ApplicationConfigData &d, const char *const *foundSsid,
                         const int32_t *foundRssi, size_t found, uint8_t *order);
