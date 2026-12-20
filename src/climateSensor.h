@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IClimateSensor.h"
+#include "ring-history.h"
 #include "sensor-filter.h"
 #include <Arduino.h>
 #include <Wire.h>
@@ -35,8 +36,7 @@ private:
 
     // 24-hour history
     static const uint8_t HISTORY = 64;
-    EnvSample history[HISTORY];
-    uint8_t historyPos = 0;
+    RingHistory<EnvSample, HISTORY> history;
 
     // history timer
     uint32_t lastHistoryMillis = 0;
@@ -46,7 +46,6 @@ private:
     bool initBmp();
     void readAht();
     void readBmp();
-    void appendHistory(const EnvSample& s);
 
 public:
     void initialize() override;
@@ -61,6 +60,6 @@ public:
     bool isAhtReady() const { return ahtReady; }
     bool isBmpReady() const { return bmpReady; }
 
-    uint8_t historySize() override { return HISTORY; }
+    uint8_t historySize() override { return (uint8_t)history.size(); }
     EnvSample getHistory(uint8_t idx) override;
 };

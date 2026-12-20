@@ -90,6 +90,7 @@ void EthernetClient::startAP()
     // With stored credentials, keep trying to connect as a station while
     // the setup AP runs. Time sync starts as soon as the network is back.
     const bool retrySTA = hasStoredWiFi();
+    apWithStaRetry = retrySTA;
     WiFi.mode(retrySTA ? WIFI_AP_STA : WIFI_AP);
     delay(50);
 
@@ -150,6 +151,16 @@ void EthernetClient::initialize()
 void EthernetClient::loop()
 {
     server.handleClient();
+
+    // The stored network is back: restart in station mode, so the setup AP
+    // closes and /status and /configure are served. The time survives the
+    // restart (RTC snapshot).
+    if (apWithStaRetry && WiFi.status() == WL_CONNECTED)
+    {
+        logger.info("AP: stored network connected, restarting in STA mode");
+        delay(200);
+        ESP.restart();
+    }
 }
 
 // ================================
