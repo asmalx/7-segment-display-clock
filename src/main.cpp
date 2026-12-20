@@ -41,6 +41,7 @@ uint8_t lastQuarter = 0;
 
 void drawClock(const tm &t);
 void drawValue(const char *label, float value, bool decimals, const char *unit);
+void showUpdateProgress(size_t done, size_t total);
 String timeStatus();
 
 static String hhmm(const tm &t)
@@ -73,6 +74,7 @@ void setup()
 
   config.initialize();
   portal.setTimeStatusProvider(timeStatus);
+  portal.setUpdateProgress(showUpdateProgress);
   portal.initialize();
 
   // non-blocking: the SDK syncs in the background when Wi-Fi is up
@@ -166,6 +168,21 @@ void drawValue(const char *label, float value, bool decimals, const char *unit)
     text += decimals ? String(value) : String(lroundf(value));
   text += unit;
   displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
+}
+
+// "u123k": kilobytes of the new firmware written. Runs instead of loop()
+// while an update is written, so it draws the frame itself.
+void showUpdateProgress(size_t done, size_t total)
+{
+  static size_t shown = 0;
+  if (done != 0 && done - shown < 16 * 1024 && done < total)
+    return; // a frame takes ~10 ms: redraw every 16 KB
+  shown = done;
+
+  displayDriver.clear();
+  const String text = "u" + String((unsigned)(done / 1024)) + "k";
+  displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
+  displayDriver.update();
 }
 
 String timeStatus()

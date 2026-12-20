@@ -19,6 +19,12 @@ constexpr const char *AP_PASSWORD = "11111111";
 // name on the home network: http://clock.local
 constexpr const char *HOSTNAME = "clock";
 
+// Firmware update over Wi-Fi: the web page http://clock.local/update and
+// PlatformIO (env:*_ota, upload_flags in platformio.ini). Change the
+// password before the first upload, in both places.
+constexpr const char *UPDATE_USER = "admin";
+constexpr const char *UPDATE_PASSWORD = "clock-update";
+
 // 0 (dimmest) .. 15 (brightest)
 constexpr uint8_t DISPLAY_BRIGHTNESS = 0;
 

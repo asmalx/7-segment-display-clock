@@ -1,6 +1,8 @@
 #include "wifi-portal.h"
 #include "app-config.h"
 
+#include <ArduinoOTA.h>
+
 // text from users (network names) must not become HTML
 static String htmlEscape(const String &in)
 {
@@ -62,10 +64,19 @@ bool WifiPortal::tryConnectSTA()
 
 void WifiPortal::startSTAHttp()
 {
-    if (MDNS.begin(HOSTNAME))
-        logger.info(String("STA: http://") + HOSTNAME + ".local");
-    else
-        logger.warn("STA: mDNS start failed");
+    // PlatformIO upload (espota). It also starts mDNS: http://clock.local
+    ArduinoOTA.setHostname(HOSTNAME);
+    ArduinoOTA.setPassword(UPDATE_PASSWORD);
+    ArduinoOTA.onStart([this]()
+                       { logger.warn("Update: started (PlatformIO)"); });
+    ArduinoOTA.onError([this](ota_error_t error)
+                       { logger.error("Update: failed, error " + String((int)error)); });
+    ArduinoOTA.begin();
+    MDNS.addService("http", "tcp", 80);
+    logger.info(String("STA: http://") + HOSTNAME + ".local");
+
+    // web page upload
+    updateServer.setup(&server, PATH_UPDATE, UPDATE_USER, UPDATE_PASSWORD);
 
     setupSTAHandlers();
     server.begin();
@@ -113,11 +124,9 @@ void WifiPortal::loop()
 {
     server.handleClient();
 
-#if defined(ESP8266)
-    // the ESP8266 mDNS responder only works when it is updated regularly
+    // also updates the ESP8266 mDNS responder
     if (staMode)
-        MDNS.update();
-#endif
+        ArduinoOTA.handle();
 
     if (apWithStaRetry)
         retryStoredNetwork();
@@ -240,7 +249,9 @@ void WifiPortal::setupSTAHandlers()
         body += "Weather lon: <input name='lon' value='" + String(ac.weatherLon, 5) + "'><br>";
         body += "<input type='submit' value='Save'></form><p><a href='";
         body += PATH_STATUS;
-        body += "'>Status</a></p>";
+        body += "'>Status</a> | <a href='";
+        body += PATH_UPDATE;
+        body += "'>Firmware update</a></p>";
         server.send(200, "text/html", page(body)); });
 
     server.on("/", [this]()

@@ -445,6 +445,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
 | Web UI | Status page with logs, settings page. |
+| Firmware update | Over Wi-Fi: from a web page or from PlatformIO. Progress on the display. |
 | Storage | Wi-Fi and settings in EEPROM (flash). |
 | Platforms | ESP8266 and ESP32 from one code base. |
 
@@ -563,6 +564,26 @@ pio device monitor -b 74880          # serial log
 
 Library (installed by PlatformIO, version pinned): `adafruit/Adafruit BMP280 Library @ 2.6.8`. The AHT20 is read directly over I²C (`aht20-protocol.*`).
 
+#### Update over Wi-Fi
+
+The first upload needs the USB-serial adapter. After that, a clock that is connected to your network (station mode) takes new firmware over Wi-Fi.
+
+| Way | How |
+|---|---|
+| PlatformIO (VS Code or CLI) | Select `env:esp8266mod_ota` (or `env:upesy_wroom_ota`) and click Upload, or run `pio run -e esp8266mod_ota -t upload`. |
+| Web browser | Open `http://clock.local/update`, log in (`admin` / the update password), choose `.pio/build/esp8266mod/firmware.bin` (or `upesy_wroom`), click **Update Firmware**. |
+
+- The display shows `u<KB>k` while the new firmware is written. Then the clock restarts.
+- The update password is `UPDATE_PASSWORD` in [`src/app-config.h`](src/app-config.h). It also goes in `upload_flags` in `platformio.ini`.
+
+> [!IMPORTANT]
+> Change the update password before the first upload, in both places. With the default password, anyone on your network can install firmware on the clock.
+
+> [!NOTE]
+> - If the PC cannot resolve `clock.local`, set `upload_port` to the clock's IP address. The log on `/status` shows it.
+> - The PlatformIO upload needs the PC to accept incoming connections from the clock, so the PC firewall may need a rule.
+> - The setup access point (`ClockSetup`) has no update: use USB there.
+
 ### 7.6 First start: Wi-Fi setup
 
 ```mermaid
@@ -602,6 +623,8 @@ sequenceDiagram
 | Station | `/` | GET | Redirects to `/status`. |
 | Station | `/status` | GET | Time, time source, last NTP sync, saved location and the log history (plain text). |
 | Station | `/configure` | GET | Location form. With `?lat=<value>&lon=<value>`: checks and saves the values. |
+| Station | `/update` | GET, POST | Firmware update (login `admin` / `UPDATE_PASSWORD`). |
+| Station | UDP 8266 / 3232 | — | PlatformIO upload (`espota`), ESP8266 / ESP32. |
 
 ### 7.8 Stored settings (EEPROM)
 
