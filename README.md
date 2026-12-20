@@ -444,7 +444,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 | Sensor views | Temperature, humidity and pressure with font 2. |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
-| Web UI | Status page with logs, settings page. |
+| Web UI | Status page with logs. Settings page: time zone, brightness, night dimming, view durations, location. |
 | Firmware update | Over Wi-Fi: from a web page or from PlatformIO. Progress on the display. |
 | Storage | Wi-Fi and settings in EEPROM (flash). |
 | Platforms | ESP8266 and ESP32 from one code base. |
@@ -532,18 +532,18 @@ The main loop runs every 50 ms.
 |---|---|
 | Every loop (50 ms) | Handle HTTP requests. Read the clock. |
 | Every 250 ms (timer tick) | Draw the current view, send the frame (control registers + digits). |
-| Every second | Read the sensors. Count view time. Save a time snapshot to RTC memory. |
+| Every second | Read the sensors. Count view time. Set the day or night brightness. Save a time snapshot to RTC memory. |
 | End of view time | Go to the next view. |
 | Every loop | Check for a completed NTP sync. Set the clock only if the time is valid. |
 
-| View | Content | Font | Duration |
+| View | Content | Font | Default duration |
 |---|---|---|---|
 | 0 | `HH:MM` and seconds bar | font 1 | 60 s |
 | 1 | `t` + temperature (°C), `t--` if unknown | font 2 | 10 s |
 | 2 | `h` + humidity (%), `h--%` if unknown | font 2 | 10 s |
 | 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | 5 s |
 
-To change the durations, edit `VIEW_SECONDS` in [`src/app-config.h`](src/app-config.h).
+Change the durations on the settings page (`/configure`). A view with 0 seconds is not shown.
 
 ### 7.5 Build and flash
 
@@ -622,31 +622,39 @@ sequenceDiagram
 | AP | `/setup` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
 | Station | `/` | GET | Redirects to `/status`. |
 | Station | `/status` | GET | Time, time source, last NTP sync, saved location and the log history (plain text). |
-| Station | `/configure` | GET | Location form. With `?lat=<value>&lon=<value>`: checks and saves the values. |
+| Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations, location. POST checks all values and saves them; nothing is saved if one is invalid. |
 | Station | `/update` | GET, POST | Firmware update (login `admin` / `UPDATE_PASSWORD`). |
 | Station | UDP 8266 / 3232 | — | PlatformIO upload (`espota`), ESP8266 / ESP32. |
 
 ### 7.8 Stored settings (EEPROM)
 
-The settings are one record with a header and a checksum:
+The settings are one record with a header and a checksum at its end:
 
-| Offset | Size | Field |
-|---|---|---|
-| 0 | 4 | Magic number `0xC10C5E77` |
-| 4 | 2 | Format version (2) |
-| 6 | 2 | Record size |
-| 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) |
-| 41 | 64 | Wi-Fi password |
-| 105 | 3 | (padding) |
-| 108 | 4 | Weather latitude (`float`) |
-| 112 | 4 | Weather longitude (`float`) |
-| 116 | 4 | Checksum (FNV-1a over bytes 0–115) |
-| — | 512 | Reserved EEPROM size |
+| Offset | Size | Field | Since |
+|---|---|---|---|
+| 0 | 4 | Magic number `0xC10C5E77` | |
+| 4 | 2 | Format version (3) | |
+| 6 | 2 | Record size (176) | |
+| 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) | v2 |
+| 41 | 64 | Wi-Fi password | v2 |
+| 105 | 3 | (padding) | v2 |
+| 108 | 4 | Weather latitude (`float`) | v2 |
+| 112 | 4 | Weather longitude (`float`) | v2 |
+| 116 | 48 | Time zone (POSIX TZ rule) | v3 |
+| 164 | 1 | Brightness, day (0–15) | v3 |
+| 165 | 1 | Brightness, night (0–15) | v3 |
+| 166 | 1 | Night from hour (0–23) | v3 |
+| 167 | 1 | Night to hour (0–23) | v3 |
+| 168 | 4 | Seconds per view: clock, temperature, humidity, pressure | v3 |
+| 172 | 4 | Checksum (FNV-1a over all bytes before it) | |
+| — | 512 | Reserved EEPROM size | |
+
+New fields are only added at the end. A record from version 2 on is read by its size: an older, shorter record keeps its fields, and the new fields get their defaults ([`lib/settings/settings-defaults.h`](lib/settings/settings-defaults.h)). Then it is rewritten once in the current format.
 
 | EEPROM content at boot | Result |
 |---|---|
-| Valid record | Settings loaded |
-| Older format: version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, rewritten once in the new format |
+| Valid record | Settings loaded. A field with an invalid value gets its default. |
+| Older format: version 2 record (120 bytes), version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, new fields get defaults, rewritten once in the new format |
 | Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
 
 Input checks in the web UI:
@@ -656,6 +664,10 @@ Input checks in the web UI:
 | SSID | 1–32 bytes of UTF-8 (a Cyrillic letter is 2 bytes), no control characters |
 | Password | Empty (open network) or 8–63 printable characters |
 | Latitude, longitude | Decimal degrees (`.` or `,`), −90…90 and −180…180 |
+| Time zone | POSIX TZ rule, 3–47 characters: a zone name and an offset at least |
+| Brightness | 0–15 |
+| Night hours | 0–23; the same hour twice turns night brightness off |
+| View seconds | 0–255 (0 = view not shown); at least one view above 0 |
 
 > Latitude and longitude are stored, but the firmware does not use them yet (weather is planned).
 
@@ -681,9 +693,9 @@ stateDiagram-v2
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
 | Wi-Fi lost at boot | The setup access point starts. The stored network is retried for 15 s every 2 min, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When the network connects, the clock restarts in station mode (the time is kept) and syncs. |
 
-**Time zone.** Set `TIME_ZONE` in [`src/app-config.h`](src/app-config.h). It is a POSIX TZ rule with daylight saving time:
+**Time zone.** Set it on the settings page (`http://clock.local/configure`). Choose from the list or type a POSIX TZ rule. It applies at once. The rule includes daylight saving time:
 
-| Region | `TIME_ZONE` |
+| Region | Rule |
 |---|---|
 | Eastern Europe (default) | `EET-2EEST,M3.5.0/3,M10.5.0/4` |
 | Central Europe | `CET-1CEST,M3.5.0,M10.5.0/3` |
@@ -891,7 +903,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 ├── src/                         Firmware: hardware and the application (Arduino)
 │   ├── main.cpp                 setup() / loop(), views
 │   ├── board-config.h           Pins, SPI clock, serial speed
-│   ├── app-config.h             Time zone, NTP server, setup network, view durations
+│   ├── app-config.h             NTP server, setup network, host name, update password
 │   ├── max7219driver.*          SPI driver for the MAX7219 chain
 │   ├── clock.*                  250 ms timer clock (UTC)
 │   ├── ntp-time-source.*        Background SNTP
@@ -905,7 +917,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── fonts/                   The two built-in fonts (written by font2bitmap/codegen.py)
 │   ├── timekeeping/             Time validation and sync rules
 │   ├── sensing/                 Sensor filter, AHT20 protocol, history buffer
-│   ├── settings/                Settings record, checksum, migration, input checks
+│   ├── settings/                Settings record, defaults, checksum, migration, input checks
 │   └── util/                    Log buffer, view rotation
 ├── test/                        GoogleTest unit tests (env:native)
 ├── .github/workflows/ci.yml     CI: unit tests and firmware builds
@@ -942,8 +954,9 @@ python3 docs/make_images.py .
 - [ ] Port to Arduino-ESP32 3.x (new timer API).
 - [ ] Weather view (location is already stored).
 - [ ] 24 h sensor graph (history is already collected).
-- [ ] Brightness control (manual, web or light sensor).
-- [ ] Time zone setting in the web UI.
+- [x] Brightness control on the web page, with night dimming.
+- [x] Time zone setting in the web UI.
+- [ ] Brightness from a light sensor.
 - [ ] Serial / network streaming mode in the firmware (like the notebook demos).
 - [ ] Level shifter and power input on the PCB.
 - [ ] Export button in the font generator GUI.

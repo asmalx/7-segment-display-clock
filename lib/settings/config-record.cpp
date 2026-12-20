@@ -4,12 +4,17 @@
 #include <string.h>
 
 static const uint32_t CONFIG_MAGIC = 0xC10C5E77;
-static const uint16_t CONFIG_VERSION = 2;
+static const uint16_t CONFIG_VERSION = 3;
 
 // layout documented in README 7.8; same on ESP8266, ESP32 and the PC
 static_assert(offsetof(StoredConfig, data) == 8, "record layout");
-static_assert(offsetof(StoredConfig, checksum) == 116, "record layout");
-static_assert(sizeof(StoredConfig) == 120, "record layout");
+static_assert(offsetof(ApplicationConfigData, timeZone) == 108, "version 2 fields end at 108");
+static_assert(sizeof(StoredConfig) == 176, "record layout");
+static_assert(offsetof(StoredConfig, checksum) == sizeof(StoredConfig) - 4, "checksum is the last field");
+
+// the oldest record that is read by its size: version 2, 120 bytes
+static const uint16_t SIZED_RECORD_MIN_VERSION = 2;
+static const size_t SIZED_RECORD_MIN_SIZE = 8 + 108 + 4;
 
 // Older formats, read only to migrate them.
 // Before the record format: this struct at address 0. Version 1: in a record.
@@ -42,6 +47,12 @@ static uint32_t checksumOf(const void *record, size_t checksumOffset)
 void configDefaults(ApplicationConfigData &out)
 {
     memset(&out, 0, sizeof(out));
+    strncpy(out.timeZone, DEFAULT_TIME_ZONE, sizeof(out.timeZone) - 1);
+    out.brightness = DEFAULT_BRIGHTNESS;
+    out.nightBrightness = DEFAULT_NIGHT_BRIGHTNESS;
+    out.nightFromHour = DEFAULT_NIGHT_FROM_HOUR;
+    out.nightToHour = DEFAULT_NIGHT_TO_HOUR;
+    memcpy(out.viewSeconds, DEFAULT_VIEW_SECONDS, sizeof(out.viewSeconds));
 }
 
 StoredConfig sealConfig(const ApplicationConfigData &data)
@@ -136,14 +147,75 @@ bool parseCoordinate(const char *text, float &out)
     return true;
 }
 
+bool parseNumber(const char *text, uint8_t max, uint8_t &out)
+{
+    unsigned value = 0;
+    size_t n = 0;
+    for (; text[n] != '\0'; n++)
+    {
+        if (text[n] < '0' || text[n] > '9' || n >= 3)
+            return false;
+        value = value * 10 + (text[n] - '0');
+    }
+    if (n == 0 || value > max)
+        return false;
+    out = (uint8_t)value;
+    return true;
+}
+
 bool isValidLocation(float lat, float lon)
 {
     return !isnan(lat) && !isnan(lon) && lat >= -90.0f && lat <= 90.0f && lon >= -180.0f && lon <= 180.0f;
 }
 
-// makes the settings usable whatever the source: terminated strings, valid numbers
+bool isValidTimeZone(const char *tz)
+{
+    if (!((tz[0] >= 'A' && tz[0] <= 'Z') || (tz[0] >= 'a' && tz[0] <= 'z') || tz[0] == '<'))
+        return false;
+    size_t n = 0;
+    bool digit = false, quoted = false;
+    for (; tz[n] != '\0'; n++)
+    {
+        const char c = tz[n];
+        if (n >= sizeof(ApplicationConfigData::timeZone) - 1)
+            return false;
+        if (c == '<' || c == '>')
+        {
+            if (quoted != (c == '>'))
+                return false; // <name> in pairs: "<+03>-3"
+            quoted = !quoted;
+        }
+        else if (c >= '0' && c <= '9')
+            digit = true;
+        else if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || strchr("+-:,./", c)))
+            return false;
+    }
+    return n >= 3 && digit && !quoted; // a zone name and an offset at least
+}
+
+const char *settingsError(const ApplicationConfigData &d)
+{
+    if (!isValidLocation(d.weatherLat, d.weatherLon))
+        return "Location: latitude -90 to 90, longitude -180 to 180, decimal degrees.";
+    if (!isValidTimeZone(d.timeZone))
+        return "Time zone: a POSIX TZ rule, for example CET-1CEST,M3.5.0,M10.5.0/3.";
+    if (d.brightness > 15 || d.nightBrightness > 15)
+        return "Brightness: 0 to 15.";
+    if (d.nightFromHour > 23 || d.nightToHour > 23)
+        return "Night hours: 0 to 23.";
+    for (uint8_t v = 0; v < VIEW_COUNT; v++)
+        if (d.viewSeconds[v] > 0)
+            return nullptr;
+    return "Views: at least one view needs more than 0 seconds.";
+}
+
+// makes the settings usable whatever the source: terminated strings, valid
+// values (a bad field gets its default)
 static void sanitize(ApplicationConfigData &d)
 {
+    ApplicationConfigData defaults;
+    configDefaults(defaults);
+
     d.ssid[sizeof(d.ssid) - 1] = '\0';
     d.password[sizeof(d.password) - 1] = '\0';
     if (!isValidSsid(d.ssid))
@@ -153,6 +225,19 @@ static void sanitize(ApplicationConfigData &d)
         d.weatherLat = 0.0f;
         d.weatherLon = 0.0f;
     }
+    if (!isTerminated(d.timeZone, sizeof(d.timeZone)) || !isValidTimeZone(d.timeZone))
+        memcpy(d.timeZone, defaults.timeZone, sizeof(d.timeZone));
+    if (d.brightness > 15)
+        d.brightness = defaults.brightness;
+    if (d.nightBrightness > 15)
+        d.nightBrightness = defaults.nightBrightness;
+    if (d.nightFromHour > 23 || d.nightToHour > 23)
+    {
+        d.nightFromHour = defaults.nightFromHour;
+        d.nightToHour = defaults.nightToHour;
+    }
+    if (settingsError(d) != nullptr) // only the views can still be wrong
+        memcpy(d.viewSeconds, defaults.viewSeconds, sizeof(d.viewSeconds));
 }
 
 // copies an older format into the current settings
@@ -178,17 +263,28 @@ static bool looksLikeUnversioned(const ConfigDataV1 &d)
 ConfigLoadResult loadConfig(const uint8_t *eeprom, size_t length, ApplicationConfigData &out)
 {
     configDefaults(out);
-    if (length < sizeof(StoredConfig))
+    if (length < sizeof(StoredConfigV1))
         return ConfigLoadResult::Defaults;
 
-    StoredConfig c;
-    memcpy(&c, eeprom, sizeof(c));
-    if (c.magic == CONFIG_MAGIC && c.version == CONFIG_VERSION && c.size == sizeof(StoredConfig) &&
-        c.checksum == checksumOf(&c, offsetof(StoredConfig, checksum)))
+    // version 2 and later: header, data, checksum at the end of `size` bytes
+    uint32_t magic, checksum;
+    uint16_t version, size;
+    memcpy(&magic, eeprom, 4);
+    memcpy(&version, eeprom + 4, 2);
+    memcpy(&size, eeprom + 6, 2);
+    if (magic == CONFIG_MAGIC && version >= SIZED_RECORD_MIN_VERSION &&
+        size >= SIZED_RECORD_MIN_SIZE && size <= length && size % 4 == 0)
     {
-        out = c.data;
-        sanitize(out);
-        return ConfigLoadResult::Valid;
+        memcpy(&checksum, eeprom + size - 4, 4);
+        if (checksum == checksumOf(eeprom, size - 4))
+        {
+            // fields this record does not have keep their defaults
+            const size_t stored = size - offsetof(StoredConfig, data) - 4;
+            memcpy(&out, eeprom + offsetof(StoredConfig, data), stored < sizeof(out) ? stored : sizeof(out));
+            sanitize(out);
+            const bool current = version == CONFIG_VERSION && size == sizeof(StoredConfig);
+            return current ? ConfigLoadResult::Valid : ConfigLoadResult::Migrated;
+        }
     }
 
     StoredConfigV1 v1;
