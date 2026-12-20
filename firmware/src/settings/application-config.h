@@ -22,10 +22,6 @@ public:
 
     const ApplicationConfigData &get() const { return data; }
 
-    // the quick-restart counter: the last EEPROM byte, outside the record
-    uint8_t quickRestarts() const;
-    void setQuickRestarts(uint8_t value);
-
     // Checks and saves all settings. Returns nullptr on success, else a
     // message for the user (nothing is changed then).
     const char *update(const ApplicationConfigData &candidate);

@@ -603,7 +603,8 @@ While the setup access point runs, the display shows `Setup` for 5 s of every 30
 
 **Add a network while a known network is in range** (two ways):
 - Open `http://clock.local/wifi` on the known network.
-- Or power the clock off and on **3 times**, each time within 10 s of the start. The display shows `Setup` and the clock starts `ClockSetup` without connecting. The stored networks are tried again after 10 min, or after a restart.
+- Or power the clock off and on **3 times** in a row, each time within 10 s of switching it on (or before it shows the time, while it is still connecting). The display shows `Setup` and the clock starts `ClockSetup` without connecting. The stored networks are tried again after 10 min, or after a restart.
+  The count is a small file in the flash file system (LittleFS), not in the settings: cutting the power while it is written cannot damage the settings.
 
 **More networks:** the clock stores up to 4 networks, for example home, office and a phone hotspot. Add or remove them on `http://clock.local/wifi`, or on the setup page of `ClockSetup`.
 
@@ -648,7 +649,6 @@ The settings are one record with a header and a checksum at its end:
 | 176 | 3 × 97 | Wi-Fi networks 2–4: SSID (33) and password (64); an empty SSID is a free place | v5 |
 | 467 | 1 | (padding) | |
 | 468 | 4 | Checksum (FNV-1a over all bytes before it) | |
-| 511 | 1 | Quick power-cycle counter (outside the record) | |
 | — | 512 | Reserved EEPROM size | |
 
 New fields are only added at the end. A record from version 2 on is read by its size: an older, shorter record keeps its fields, and the new fields get their defaults ([`firmware/lib/settings/settings-defaults.h`](firmware/lib/settings/settings-defaults.h)). Then it is rewritten once in the current format.
