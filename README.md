@@ -860,6 +860,16 @@ cd firmware
 pio test -e native
 ```
 
+**Coverage.** `env:coverage` runs the same tests with `--coverage`. Make a report with [gcovr](https://gcovr.com/):
+
+```bash
+cd firmware
+pio test -e coverage
+gcovr --root . --filter lib/ --exclude lib/fonts/ --exclude-throw-branches --html-details coverage/index.html .pio/build/coverage
+```
+
+Only `lib/` is measured: `src/` needs the Arduino core and is not built for the PC. So keep logic in `lib/`, and keep `src/` to the hardware and the glue. At the time of writing: approx. 99 % of lines, 97 % of branches.
+
 | Group | Checks |
 |---|---|
 | Configuration | Init registers and brightness go to all 24 chips, one burst per register. |
@@ -882,7 +892,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 
 | Job | Command |
 |---|---|
-| Unit tests | `pio test -e native` (in `firmware/`) |
+| Unit tests and coverage | `pio test -e coverage` (in `firmware/`), then a `gcovr` report of `firmware/lib/`. The job fails below 95 % of lines or 90 % of branches. The HTML report is kept as the artifact `coverage-report`; the summary is on the run page. |
 | Font tools | `python -m unittest discover -s font2bitmap/tests` (glyph size, packing, encoding, C code format) |
 | Firmware build, ESP8266 | `pio run -e esp8266mod` in `firmware/` (the `firmware.bin` is kept as an artifact) |
 | Firmware build, ESP32 | `pio run -e upesy_wroom` in `firmware/` (the `firmware.bin` is kept as an artifact) |
