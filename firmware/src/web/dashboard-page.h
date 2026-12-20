@@ -34,7 +34,7 @@ nav a{margin-right:1em}
 <div class="chart"><b id="ct">Temperature</b><svg id="gt" viewBox="0 0 300 70" preserveAspectRatio="none"></svg></div>
 <div class="chart"><b id="ch">Humidity</b><svg id="gh" viewBox="0 0 300 70" preserveAspectRatio="none"></svg></div>
 <div class="chart"><b id="cp">Pressure</b><svg id="gp" viewBox="0 0 300 70" preserveAspectRatio="none"></svg></div>
-<nav><a href="/configure">Settings</a><a href="/status">Log</a></nav>
+<nav><a href="/configure">Settings</a><a href="/wifi">Wi-Fi</a><a href="/status">Log</a></nav>
 <script>
 function $(i){return document.getElementById(i)}
 function v(x,d,u){return x===null?'--':x.toFixed(d)+u}

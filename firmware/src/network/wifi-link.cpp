@@ -1,31 +1,42 @@
 #include "network/wifi-link.h"
 #include "config/app-config.h"
 
+#include <vector>
+
 bool WifiLink::begin()
 {
-    if (config.get().ssid[0] != '\0' && connect())
-        return true;
-    startAccessPoint();
-    return false;
+    // the networks are in our settings record; by default each WiFi.begin()
+    // also writes them to flash, which would wear it while networks rotate
+    WiFi.persistent(false);
+    station = connectAtStartup();
+    if (!station)
+        startAccessPoint();
+    return station;
 }
 
 void WifiLink::loop()
 {
-    if (retrying)
-        retryStoredNetwork();
+    if (station)
+        watchStation();
+    else if (wifiNetworkCount(config.get()) > 0)
+        retryInAccessPoint();
 }
 
-// Connects as a station with the stored network. Blocks for up to 15 s.
-bool WifiLink::connect()
+void WifiLink::startNetwork(uint8_t network)
 {
-    const ApplicationConfigData &d = config.get();
-    logger.info(String("STA: connecting to '") + d.ssid + "'");
+    const WifiNetwork &n = wifiNetwork(config.get(), network);
+    current = network;
+    WiFi.begin(n.ssid, n.password);
+}
 
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(d.ssid, d.password);
+// Blocks for up to CONNECT_TIMEOUT_MS.
+bool WifiLink::connect(uint8_t network)
+{
+    logger.info(String("STA: connecting to '") + wifiNetwork(config.get(), network).ssid + "'");
+    startNetwork(network);
 
-    const unsigned long t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000)
+    const uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < CONNECT_TIMEOUT_MS)
         delay(300);
 
     if (WiFi.status() != WL_CONNECTED)
@@ -37,15 +48,44 @@ bool WifiLink::connect()
     return true;
 }
 
+bool WifiLink::connectAtStartup()
+{
+    if (wifiNetworkCount(config.get()) == 0)
+        return false;
+
+    WiFi.mode(WIFI_STA);
+    const int found = WiFi.scanNetworks(); // blocks for approx. 2 s; < 0 on error
+    std::vector<String> names;
+    std::vector<const char *> ssids;
+    std::vector<int32_t> rssi;
+    for (int i = 0; i < found; i++)
+    {
+        names.push_back(WiFi.SSID(i));
+        rssi.push_back(WiFi.RSSI(i));
+    }
+    WiFi.scanDelete();
+    for (const String &name : names)
+        ssids.push_back(name.c_str());
+
+    uint8_t order[WIFI_NETWORKS];
+    const size_t count = wifiConnectOrder(config.get(), ssids.data(), rssi.data(), ssids.size(), order);
+    if (count == 0)
+        logger.warn("STA: no stored network found");
+    for (size_t i = 0; i < count; i++)
+        if (connect(order[i]))
+            return true;
+    return false;
+}
+
 void WifiLink::startAccessPoint()
 {
     WiFi.disconnect(true, true);
     delay(100);
 
-    // With a stored network, keep trying to connect as a station while the
-    // setup AP runs. Time sync starts as soon as the network is back.
-    retrying = config.get().ssid[0] != '\0';
-    WiFi.mode(retrying ? WIFI_AP_STA : WIFI_AP);
+    // With stored networks, keep trying them as a station while the setup
+    // AP runs. Time sync starts as soon as a network is back.
+    const bool retry = wifiNetworkCount(config.get()) > 0;
+    WiFi.mode(retry ? WIFI_AP_STA : WIFI_AP);
     delay(50);
 
     if (WiFi.softAP(AP_SSID, AP_PASSWORD))
@@ -53,22 +93,22 @@ void WifiLink::startAccessPoint()
     else
         logger.error("AP: softAP() failed");
 
-    if (retrying)
+    if (retry)
     {
-        WiFi.setAutoReconnect(false); // retries are timed in retryStoredNetwork()
-        retryChangedMs = millis();
-        logger.info("AP: the stored network is retried every 2 min");
+        WiFi.setAutoReconnect(false); // retries are timed in retryInAccessPoint()
+        changedMs = millis();
+        logger.info("AP: the stored networks are retried every 2 min");
     }
 }
 
-void WifiLink::retryStoredNetwork()
+void WifiLink::retryInAccessPoint()
 {
-    // The stored network is back: restart in station mode, so the setup AP
+    // A stored network is back: restart in station mode, so the setup AP
     // closes and the station pages are served. The time survives the
     // restart (RTC snapshot).
     if (WiFi.status() == WL_CONNECTED)
     {
-        logger.info("AP: stored network connected, restarting in STA mode");
+        logger.info(String("AP: '") + wifiNetwork(config.get(), current).ssid + "' connected, restarting in STA mode");
         delay(200);
         ESP.restart();
     }
@@ -76,17 +116,43 @@ void WifiLink::retryStoredNetwork()
     const uint32_t now = millis();
     const bool phoneOnAP = WiFi.softAPgetStationNum() > 0;
 
-    if (retryActive && (phoneOnAP || now - retryChangedMs >= RETRY_WINDOW_MS))
+    if (retryActive && (phoneOnAP || now - changedMs >= RETRY_WINDOW_MS))
     {
         WiFi.disconnect(false); // station only, the AP keeps running
         retryActive = false;
-        retryChangedMs = now;
+        changedMs = now;
     }
-    else if (!retryActive && !phoneOnAP && now - retryChangedMs >= RETRY_PAUSE_MS)
+    else if (!retryActive && !phoneOnAP && now - changedMs >= RETRY_PAUSE_MS)
     {
-        const ApplicationConfigData &d = config.get();
-        WiFi.begin(d.ssid, d.password);
+        startNetwork((current + 1) % wifiNetworkCount(config.get()));
         retryActive = true;
-        retryChangedMs = now;
+        changedMs = now;
+    }
+}
+
+void WifiLink::watchStation()
+{
+    const uint32_t now = millis();
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        if (lostMs != 0)
+            logger.info(String("STA: connected to '") + WiFi.SSID() + "'");
+        lostMs = 0;
+        return;
+    }
+    if (lostMs == 0)
+    {
+        lostMs = now | 1; // 0 means connected
+        logger.warn("STA: connection lost");
+        return;
+    }
+
+    // with one network the system reconnects by itself
+    const size_t count = wifiNetworkCount(config.get());
+    if (count > 1 && now - lostMs >= LOST_BEFORE_SWITCH_MS && now - changedMs >= SWITCH_EVERY_MS)
+    {
+        startNetwork((current + 1) % count);
+        changedMs = now;
+        logger.info(String("STA: trying '") + wifiNetwork(config.get(), current).ssid + "'");
     }
 }

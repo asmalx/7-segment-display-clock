@@ -443,7 +443,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 | Clock | Large `HH:MM` with font 1, centered. Wide times (such as `00:00`) use less spacing. Seconds bar on the bottom row. `--:--` while the time is unknown. |
 | Sensor views | Temperature, humidity and pressure with font 2. |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
-| Wi-Fi setup | Access point with a web form on first start. |
+| Wi-Fi | Up to 4 stored networks, the strongest one found is used. Access point with a web form on first start. |
 | Web UI | Start page with live values and 24 h charts, JSON API, log page. Settings page: time zone, brightness, night dimming, view durations. |
 | Storage | Wi-Fi and settings in EEPROM (flash). |
 | Platforms | ESP8266 and ESP32 from one code base. |
@@ -572,9 +572,10 @@ sequenceDiagram
     participant C as Clock
     participant P as Phone / PC
     participant R as Home router
-    C->>C: Read Wi-Fi from EEPROM
-    alt No Wi-Fi stored or connect fails (15 s)
-        C->>C: Start access point "ClockSetup"<br/>(retry the stored network: 15 s every 2 min,<br/>not while a phone is connected)
+    C->>C: Read the stored networks (up to 4) from EEPROM
+    C->>C: Scan, try the stored networks found,<br/>strongest first (10 s each)
+    alt No network stored, found or connected
+        C->>C: Start access point "ClockSetup"<br/>(retry the stored networks in turn: 15 s every 2 min,<br/>not while a phone is connected)
         P->>C: Connect to "ClockSetup" (password 11111111)
         P->>C: Open http://192.168.4.1/
         P->>C: Send SSID and password
@@ -595,14 +596,25 @@ sequenceDiagram
 6. The clock restarts and connects to your network.
 7. Open `http://clock.local/` (or the IP address from the serial log).
 
+**More networks:** the clock stores up to 4 networks, for example home, office and a phone hotspot. Add or remove them on `http://clock.local/wifi`, or on the setup page of `ClockSetup`.
+
+| Situation | What the clock does |
+|---|---|
+| Startup | Scans, then tries the stored networks it found, strongest signal first. |
+| None found or connected | Starts `ClockSetup` and tries the stored networks in turn (hidden ones too), one every 2 min. When one connects, it restarts in station mode. |
+| Connection lost for 1 min | Tries the next stored network every 20 s until one connects. With one stored network, the system reconnects by itself. |
+
+The time continues in all cases: see [7.9](#79-time-keeping).
+
 ### 7.7 Web endpoints
 
 | Mode | Path | Method | Function |
 |---|---|---|---|
-| AP | `/` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
+| AP | `/` | GET, POST | Stored networks and a form. POST `s=<ssid>&p=<password>`: checks, saves and restarts. POST `remove=<index>`: removes a network. |
 | Station | `/` | GET | Start page: time, sensor values, time source, drift, Wi-Fi signal, uptime, 24 h charts. Refreshes every 5 s. |
 | Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `history` has 64 samples, 22.5 min apart, oldest first). |
 | Station | `/status` | GET | Log history (plain text). |
+| Station | `/wifi` | GET, POST | Stored networks: the same as the AP page, but adding does not restart. |
 | Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations. POST checks all values and saves them; nothing is saved if one is invalid. |
 
 ### 7.8 Stored settings (EEPROM)
@@ -612,10 +624,10 @@ The settings are one record with a header and a checksum at its end:
 | Offset | Size | Field | Since |
 |---|---|---|---|
 | 0 | 4 | Magic number `0xC10C5E77` | |
-| 4 | 2 | Format version (4) | |
-| 6 | 2 | Record size (180) | |
-| 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) | v2 |
-| 41 | 64 | Wi-Fi password | v2 |
+| 4 | 2 | Format version (5) | |
+| 6 | 2 | Record size (472) | |
+| 8 | 33 | Wi-Fi network 1: SSID (up to 32 bytes, UTF-8) | v2 |
+| 41 | 64 | Wi-Fi network 1: password (empty = open) | v2 |
 | 105 | 11 | (reserved: padding and an old, unused location) | v2 |
 | 116 | 48 | Time zone (POSIX TZ rule) | v3 |
 | 164 | 1 | Brightness, day (0–15) | v3 |
@@ -624,15 +636,17 @@ The settings are one record with a header and a checksum at its end:
 | 167 | 1 | Night to hour (0–23) | v3 |
 | 168 | 4 | Seconds per view: clock, temperature, humidity, pressure | v3 |
 | 172 | 4 | Clock drift in ppm (`float`, measured, + = fast) | v4 |
-| 176 | 4 | Checksum (FNV-1a over all bytes before it) | |
+| 176 | 3 × 97 | Wi-Fi networks 2–4: SSID (33) and password (64); an empty SSID is a free place | v5 |
+| 467 | 1 | (padding) | |
+| 468 | 4 | Checksum (FNV-1a over all bytes before it) | |
 | — | 512 | Reserved EEPROM size | |
 
 New fields are only added at the end. A record from version 2 on is read by its size: an older, shorter record keeps its fields, and the new fields get their defaults ([`firmware/lib/settings/settings-defaults.h`](firmware/lib/settings/settings-defaults.h)). Then it is rewritten once in the current format.
 
 | EEPROM content at boot | Result |
 |---|---|
-| Valid record | Settings loaded. A field with an invalid value gets its default. |
-| Older, shorter record from version 2 on (for example 120 or 176 bytes) | Settings kept, new fields get defaults, rewritten once in the new format |
+| Valid record | Settings loaded. A field with an invalid value gets its default; a damaged network is removed and the ones after it move up. |
+| Older, shorter record from version 2 on (for example 120, 176 or 180 bytes) | Settings kept, new fields get defaults, rewritten once in the new format |
 | Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
 
 Input checks in the web UI:
@@ -855,6 +869,7 @@ pio test -e native
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
 | Settings record | Blank and damaged EEPROM, any flipped bit, shorter records from older versions, UTF-8 SSID up to 32 bytes, password and settings checks. |
+| Wi-Fi networks | Add, update, full list, remove and move up, damaged place dropped, connect order by signal (best of duplicates, stored order for equal signals, hidden networks left out). |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
 | AHT20 protocol | Value conversion, busy and missing sensor, CRC: every single-bit error. |
 | Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |

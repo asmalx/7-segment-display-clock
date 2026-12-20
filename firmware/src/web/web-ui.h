@@ -20,10 +20,11 @@ Station mode, http://clock.local:
   /            start page (live values, 24 h charts)
   /api/status  the start page data as JSON
   /configure   settings form
+  /wifi        stored networks: add, remove
   /status      log history (plain text)
 
 Setup access point:
-  /            Wi-Fi form
+  /            stored networks: add (then restart), remove
 */
 class WebUi
 {
@@ -44,7 +45,7 @@ private:
     WebServer_t server;
     bool station = false;
 
-    void handleWifiForm();
+    void handleWifi();
     void handleSettings();
     const char *readSettingsForm(ApplicationConfigData &d);
 };

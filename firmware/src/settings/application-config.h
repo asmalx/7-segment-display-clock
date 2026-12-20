@@ -22,8 +22,6 @@ public:
 
     const ApplicationConfigData &get() const { return data; }
 
-    void setWiFi(const char *ssid, const char *password);
-
     // Checks and saves all settings. Returns nullptr on success, else a
     // message for the user (nothing is changed then).
     const char *update(const ApplicationConfigData &candidate);

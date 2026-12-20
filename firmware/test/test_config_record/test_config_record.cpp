@@ -12,8 +12,8 @@ static ApplicationConfigData sample()
 {
     ApplicationConfigData d;
     configDefaults(d);
-    strcpy(d.ssid, "HomeNet");
-    strcpy(d.password, "secret123");
+    strcpy(d.wifi.ssid, "HomeNet");
+    strcpy(d.wifi.password, "secret123");
     return d;
 }
 
@@ -68,13 +68,13 @@ TEST(ConfigRecord, roundTripWith32ByteUtf8Name)
     std::string name;
     for (int i = 0; i < 16; i++)
         name += "\xD0\x94";
-    strcpy(d.ssid, name.c_str());
+    strcpy(d.wifi.ssid, name.c_str());
     StoredConfig rec = sealConfig(d);
     auto e = eepromWith(&rec, sizeof(rec));
 
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
-    EXPECT_EQ(std::string(out.ssid), name);
+    EXPECT_EQ(std::string(out.wifi.ssid), name);
 }
 
 TEST(ConfigRecord, roundTrip)
@@ -84,8 +84,8 @@ TEST(ConfigRecord, roundTrip)
 
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
-    EXPECT_STREQ(out.ssid, "HomeNet");
-    EXPECT_STREQ(out.password, "secret123");
+    EXPECT_STREQ(out.wifi.ssid, "HomeNet");
+    EXPECT_STREQ(out.wifi.password, "secret123");
 }
 
 // a new chip: all 0xFF. The old firmware took that as a network name.
@@ -94,8 +94,8 @@ TEST(ConfigRecord, blankEepromGivesDefaults)
     std::vector<uint8_t> e(512, 0xFF);
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
-    EXPECT_STREQ(out.ssid, "");
-    EXPECT_STREQ(out.password, "");
+    EXPECT_STREQ(out.wifi.ssid, "");
+    EXPECT_STREQ(out.wifi.password, "");
 }
 
 TEST(ConfigRecord, zeroEepromGivesDefaults)
@@ -103,7 +103,7 @@ TEST(ConfigRecord, zeroEepromGivesDefaults)
     std::vector<uint8_t> e(512, 0x00);
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
-    EXPECT_STREQ(out.ssid, "");
+    EXPECT_STREQ(out.wifi.ssid, "");
 }
 
 TEST(ConfigRecord, anyFlippedBitIsDetected)
@@ -132,8 +132,8 @@ TEST(ConfigRecord, version2RecordKeepsItsFieldsAndGetsNewDefaults)
     std::vector<uint8_t> e = eepromWith(&old, sizeof(old));
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
-    EXPECT_STREQ(out.ssid, "Дім");
-    EXPECT_STREQ(out.password, "secret123");
+    EXPECT_STREQ(out.wifi.ssid, "Дім");
+    EXPECT_STREQ(out.wifi.password, "secret123");
 
     // the 0xFF bytes after the old record are not read as new fields
     ApplicationConfigData defaults;
@@ -168,7 +168,7 @@ TEST(ConfigRecord, longerRecordFromANewerFirmwareKeepsKnownFields)
     std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
-    EXPECT_STREQ(out.ssid, "HomeNet");
+    EXPECT_STREQ(out.wifi.ssid, "HomeNet");
     EXPECT_STREQ(out.timeZone, sample().timeZone);
 }
 
@@ -191,7 +191,7 @@ TEST(ConfigRecord, version3RecordGetsTheDriftDefault)
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_EQ(out.brightness, 7);
-    EXPECT_STREQ(out.ssid, "HomeNet");
+    EXPECT_STREQ(out.wifi.ssid, "HomeNet");
     EXPECT_EQ(out.driftPpm, 0.0f); // not read from the 0xFF after the record
 }
 
@@ -248,7 +248,7 @@ TEST(ConfigRecord, invalidNewFieldsGetDefaults)
     ApplicationConfigData out, defaults;
     configDefaults(defaults);
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
-    EXPECT_STREQ(out.ssid, "HomeNet"); // the valid fields stay
+    EXPECT_STREQ(out.wifi.ssid, "HomeNet"); // the valid fields stay
     EXPECT_STREQ(out.timeZone, defaults.timeZone);
     EXPECT_EQ(out.brightness, defaults.brightness);
     EXPECT_EQ(out.nightToHour, defaults.nightToHour);
@@ -356,6 +356,159 @@ TEST(ConfigValidation, password)
     EXPECT_FALSE(isValidPassword("1234567"));
     EXPECT_FALSE(isValidPassword(std::string(64, 'p').c_str()));
     EXPECT_FALSE(isValidPassword("tab\there1"));
+}
+
+TEST(ConfigRecord, version4RecordKeepsItsNetworkAndHasNoMore)
+{
+    // version 4: the record up to driftPpm (180 bytes)
+    ApplicationConfigData d = sample();
+    d.driftPpm = 12.5f;
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> bytes(180);
+    memcpy(bytes.data(), &rec, 176);
+    const uint16_t version = 4, size = 180;
+    memcpy(bytes.data() + 4, &version, 2);
+    memcpy(bytes.data() + 6, &size, 2);
+    const uint32_t c = fnv(bytes.data(), 176);
+    memcpy(bytes.data() + 176, &c, 4);
+
+    std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
+    EXPECT_FLOAT_EQ(out.driftPpm, 12.5f);
+    EXPECT_EQ(wifiNetworkCount(out), 1u);
+    EXPECT_STREQ(wifiNetwork(out, 0).ssid, "HomeNet");
+    EXPECT_STREQ(wifiNetwork(out, 1).ssid, ""); // not read from the 0xFF after the record
+}
+
+TEST(ConfigRecord, allNetworksRoundTrip)
+{
+    ApplicationConfigData d = sample();
+    ASSERT_EQ(addWifiNetwork(d, "Office", ""), nullptr);
+    ASSERT_EQ(addWifiNetwork(d, "Дача", "password1"), nullptr);
+    ASSERT_EQ(addWifiNetwork(d, "Phone", "hotspot99"), nullptr);
+
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
+    EXPECT_EQ(wifiNetworkCount(out), 4u);
+    EXPECT_STREQ(wifiNetwork(out, 3).ssid, "Phone");
+    EXPECT_STREQ(wifiNetwork(out, 3).password, "hotspot99");
+}
+
+TEST(ConfigRecord, damagedNetworkIsDroppedAndTheOthersMoveUp)
+{
+    ApplicationConfigData d = sample();
+    ASSERT_EQ(addWifiNetwork(d, "Office", ""), nullptr);
+    ASSERT_EQ(addWifiNetwork(d, "Phone", "hotspot99"), nullptr);
+    memset(wifiNetwork(d, 1).ssid, 0xFF, sizeof(WifiNetwork::ssid)); // not UTF-8, not terminated
+
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
+    EXPECT_EQ(wifiNetworkCount(out), 2u);
+    EXPECT_STREQ(wifiNetwork(out, 0).ssid, "HomeNet");
+    EXPECT_STREQ(wifiNetwork(out, 1).ssid, "Phone");
+}
+
+TEST(ConfigRecord, networkAfterAGapIsKept)
+{
+    ApplicationConfigData d = sample();
+    strcpy(wifiNetwork(d, 2).ssid, "Later"); // a gap at place 1
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
+    ApplicationConfigData out;
+    loadConfig(e.data(), e.size(), out);
+    EXPECT_EQ(wifiNetworkCount(out), 2u);
+    EXPECT_STREQ(wifiNetwork(out, 1).ssid, "Later");
+}
+
+TEST(WifiNetworks, addUpdatesAKnownNameAndStopsWhenFull)
+{
+    ApplicationConfigData d;
+    configDefaults(d);
+    EXPECT_EQ(wifiNetworkCount(d), 0u);
+
+    EXPECT_EQ(addWifiNetwork(d, "A", "password1"), nullptr);
+    EXPECT_EQ(addWifiNetwork(d, "A", "password2"), nullptr); // new password, same place
+    EXPECT_EQ(wifiNetworkCount(d), 1u);
+    EXPECT_STREQ(wifiNetwork(d, 0).password, "password2");
+
+    EXPECT_EQ(addWifiNetwork(d, "B", ""), nullptr);
+    EXPECT_EQ(addWifiNetwork(d, "C", ""), nullptr);
+    EXPECT_EQ(addWifiNetwork(d, "D", ""), nullptr);
+    EXPECT_NE(addWifiNetwork(d, "E", ""), nullptr);
+    EXPECT_EQ(addWifiNetwork(d, "D", "password3"), nullptr); // known names still work when full
+    EXPECT_EQ(wifiNetworkCount(d), WIFI_NETWORKS);
+}
+
+TEST(WifiNetworks, addRejectsBadInputAndChangesNothing)
+{
+    ApplicationConfigData d = sample(), before = sample();
+    EXPECT_NE(addWifiNetwork(d, "", "password1"), nullptr);
+    EXPECT_NE(addWifiNetwork(d, std::string(33, 'n').c_str(), ""), nullptr);
+    EXPECT_NE(addWifiNetwork(d, "Net", "short"), nullptr);
+    EXPECT_NE(addWifiNetwork(d, "HomeNet", "short"), nullptr);
+    EXPECT_EQ(memcmp(&d, &before, sizeof(d)), 0);
+}
+
+TEST(WifiNetworks, removeMovesTheOthersUp)
+{
+    ApplicationConfigData d = sample();
+    addWifiNetwork(d, "B", "");
+    addWifiNetwork(d, "C", "");
+
+    removeWifiNetwork(d, 0);
+    EXPECT_EQ(wifiNetworkCount(d), 2u);
+    EXPECT_STREQ(wifiNetwork(d, 0).ssid, "B");
+    EXPECT_STREQ(wifiNetwork(d, 1).ssid, "C");
+    EXPECT_STREQ(wifiNetwork(d, 2).ssid, "");
+
+    removeWifiNetwork(d, 1);
+    removeWifiNetwork(d, 0);
+    EXPECT_EQ(wifiNetworkCount(d), 0u);
+    EXPECT_EQ(settingsError(d), nullptr);
+}
+
+TEST(WifiNetworks, connectOrderIsStrongestFoundFirst)
+{
+    ApplicationConfigData d = sample(); // HomeNet
+    addWifiNetwork(d, "Office", "");
+    addWifiNetwork(d, "Phone", "hotspot99");
+    addWifiNetwork(d, "Hidden", "");
+
+    const char *found[] = {"Neighbour", "Phone", "HomeNet", "Office", "HomeNet"};
+    const int32_t rssi[] = {-30, -70, -80, -50, -60}; // HomeNet twice: -60 counts
+    uint8_t order[WIFI_NETWORKS];
+    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 5, order), 3u);
+    EXPECT_EQ(order[0], 1); // Office -50
+    EXPECT_EQ(order[1], 0); // HomeNet -60
+    EXPECT_EQ(order[2], 2); // Phone -70; Hidden was not found
+}
+
+TEST(WifiNetworks, connectOrderKeepsTheStoredOrderForEqualSignals)
+{
+    ApplicationConfigData d = sample();
+    addWifiNetwork(d, "Office", "");
+    const char *found[] = {"Office", "HomeNet"};
+    const int32_t rssi[] = {-50, -50};
+    uint8_t order[WIFI_NETWORKS];
+    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 2, order), 2u);
+    EXPECT_EQ(order[0], 0);
+    EXPECT_EQ(order[1], 1);
+}
+
+TEST(WifiNetworks, connectOrderWithNothingFoundOrNothingStored)
+{
+    ApplicationConfigData d = sample(), empty;
+    configDefaults(empty);
+    const char *found[] = {"HomeNet"};
+    const int32_t rssi[] = {-40};
+    uint8_t order[WIFI_NETWORKS];
+    EXPECT_EQ(wifiConnectOrder(d, found, rssi, 0, order), 0u);
+    EXPECT_EQ(wifiConnectOrder(empty, found, rssi, 1, order), 0u);
 }
 
 int main(int argc, char **argv)

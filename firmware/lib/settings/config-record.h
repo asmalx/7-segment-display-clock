@@ -18,10 +18,18 @@ record from an older firmware (version 2 or later) is then still valid:
 its fields are read, the new ones get their defaults.
 */
 
+// a stored Wi-Fi network; an empty ssid is a free place
+struct WifiNetwork {
+    char ssid[33];       // up to 32 bytes (Wi-Fi limit), UTF-8
+    char password[64];   // empty: open network
+};
+
+// how many networks are stored: the version 2 one and 3 more since version 5
+static const size_t WIFI_NETWORKS = 4;
+
 struct ApplicationConfigData {
     // version 2
-    char ssid[33];       // up to 32 bytes (Wi-Fi limit), UTF-8
-    char password[64];
+    WifiNetwork wifi;    // the first network; see wifiNetwork()
 
     uint8_t reserved2[11]; // padding and an old weather location; not used
 
@@ -35,7 +43,30 @@ struct ApplicationConfigData {
 
     // version 4
     float driftPpm;      // measured clock rate error, + = fast; -500..500
+
+    // version 5
+    WifiNetwork moreWifi[WIFI_NETWORKS - 1];
 };
+
+// network i (0..WIFI_NETWORKS-1). The used places come first, without gaps.
+WifiNetwork &wifiNetwork(ApplicationConfigData &d, size_t i);
+const WifiNetwork &wifiNetwork(const ApplicationConfigData &d, size_t i);
+size_t wifiNetworkCount(const ApplicationConfigData &d);
+
+// Stores a network; a known name gets the new password. Returns nullptr,
+// or a message for the user (nothing changed then).
+const char *addWifiNetwork(ApplicationConfigData &d, const char *ssid, const char *password);
+
+// removes network i; the ones after it move up
+void removeWifiNetwork(ApplicationConfigData &d, size_t i);
+
+/*
+The order to try the stored networks at startup: the ones a scan found,
+strongest signal first (a name found twice counts with its best signal).
+Returns how many indexes were written to `order`.
+*/
+size_t wifiConnectOrder(const ApplicationConfigData &d, const char *const *foundSsid,
+                        const int32_t *foundRssi, size_t found, uint8_t *order);
 
 struct StoredConfig {
     uint32_t magic;
