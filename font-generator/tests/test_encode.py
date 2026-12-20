@@ -6,7 +6,7 @@ from fontgen import encode, glyphs
 
 
 def reference_encode(bitmap):
-    """The original encoder: pixel i + j * height in bit (p % 8) of byte p // 8."""
+    """The firmware formula (bitmap-font.cpp): pixel i + j * height is bit p % 8 of byte p // 8."""
     h, w = bitmap.shape
     out = [0] * ((h * w + 7) // 8)
     for j in range(w):
@@ -68,9 +68,15 @@ class CppTest(unittest.TestCase):
         from pathlib import Path
         fonts = Path(__file__).resolve().parents[2] / "firmware" / "lib" / "fonts"
         for name in ("1", "2"):
+            data, offsets = encode.parse_cpp((fonts / f"font{name}.cpp").read_text(), name)
+            for k, c in enumerate(glyphs.CHARS):
+                stored = data[offsets[k]:offsets[k + 1]]
+                # decoded and encoded again: the same bytes as the firmware file
+                self.assertEqual(encode.encode_glyph(encode.decode_glyph(stored, 33)), stored, (name, c))
             g = encode.glyphs_from_cpp((fonts / f"font{name}.cpp").read_text(), name, 33)
             self.assertEqual(len(g), 94)
-            self.assertTrue(g["0"].any())
+            if name == "1":
+                self.assertEqual(g["0"].shape[1], 27)  # as RealFonts in test_font.cpp
 
     def test_errors(self):
         with self.assertRaises(ValueError):

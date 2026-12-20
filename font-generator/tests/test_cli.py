@@ -3,6 +3,8 @@ import io
 import os
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -40,10 +42,11 @@ class CliTest(unittest.TestCase):
         self.assertIn("cut at the top or bottom", out)
 
     def test_only_and_previews(self):
-        code, out = run("--dry-run", "--only", "0123456789:", "--preview", self.path("p.png"),
-                        "--sheet", self.path("s.png"), "--sample", "12:34:56:78", "--threshold", "250")
+        with mock.patch.object(cli, "FONTS_DIR", Path(self.dir.name)):
+            code, out = run("--dry-run", "--only", "0123456789:", "--preview", self.path("p.png"),
+                            "--sheet", self.path("s.png"), "--sample", "12:34:56:78", "--threshold", "250")
         self.assertEqual(code, 0)
-        self.assertFalse(os.path.exists(self.path("font3.cpp")))
+        self.assertFalse(os.path.exists(self.path("font3.cpp")))  # the default output, here
         self.assertEqual(Image.open(self.path("p.png")).size[0], 32 * 30 + 28)
         self.assertTrue(os.path.exists(self.path("s.png")))
         self.assertIn("px wide, the display 128 px", out)
@@ -56,8 +59,18 @@ class CliTest(unittest.TestCase):
         _, out = run("--name", "1", "--out", self.path("font1.cpp"))
         self.assertNotIn("A new font", out)
 
+    def test_existing_font_keeps_its_height(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, _ = run("--name", "1", "--height", "30", "--out", self.path("font1.cpp"))
+        self.assertEqual(code, 2)
+        self.assertIn("use --height 33", err.getvalue())
+        self.assertFalse(os.path.exists(self.path("font1.cpp")))
+        self.assertIsNone(cli.height_error("9", 20))  # a new font: any height
+
     def test_bad_arguments(self):
-        for args in (["--height", "7"], ["--height", "37"], ["--threshold", "300"], ["--size", "big"]):
+        for args in (["--height", "7"], ["--height", "37"], ["--threshold", "300"], ["--size", "big"],
+                     ["--name", "my font"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
                     cli.parse_args([font_path(), *args])

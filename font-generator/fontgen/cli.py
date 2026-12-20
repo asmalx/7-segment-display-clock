@@ -4,6 +4,7 @@ Writes firmware/lib/fonts/font<N>.cpp and, on request, preview images.
 Run with --help for the options.
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -32,15 +33,36 @@ def parse_args(argv):
     p.add_argument("--preview", help="PNG: the sample text on the 7-segment display")
     p.add_argument("--sheet", help="PNG: all glyphs")
     p.add_argument("--sample", default="12:34", help="text for --preview (default 12:34)")
-    p.add_argument("--spacing", type=int, default=4, help="pixels between glyphs in --preview (default 4)")
+    p.add_argument("--spacing", type=int, default=4,
+                   help="pixels between glyphs in --preview, reduced as the clock does if too wide (default 4)")
     args = p.parse_args(argv)
     if not 8 <= args.height <= DISPLAY_HEIGHT:
         p.error(f"--height must be 8..{DISPLAY_HEIGHT}")
     if not 0 <= args.threshold <= 255:
         p.error("--threshold must be 0..255")
+    if not args.name.isdigit():
+        p.error("--name must be a number")
     if args.size != "auto" and not args.size.isdigit():
         p.error("--size must be a number or 'auto'")
     return args
+
+
+def firmware_height(name: str):
+    """FONT<N>_HEIGHT in fonts.h, or None for a new font."""
+    fonts_h = FONTS_DIR / "fonts.h"
+    if not fonts_h.exists():
+        return None
+    m = re.search(rf"FONT{name}_HEIGHT\s*=\s*(\d+)", fonts_h.read_text())
+    return int(m.group(1)) if m else None
+
+
+def height_error(name: str, height: int):
+    """A message if font N exists in the firmware with another height."""
+    known = firmware_height(name)
+    if known is not None and known != height:
+        return (f"font {name} is {known} px high in fonts.h (FONT{name}_HEIGHT): "
+                f"use --height {known}, or a new --name")
+    return None
 
 
 def fonts_h_lines(name: str, height: int) -> str:
@@ -52,6 +74,10 @@ def fonts_h_lines(name: str, height: int) -> str:
 
 def main(argv=None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    error = height_error(args.name, args.height)
+    if error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     chars = args.only or glyphs.CHARS
     size = glyphs.fit_size(args.font, chars, args.height) if args.size == "auto" else int(args.size)
     font = glyphs.load_font(args.font, size)
@@ -70,7 +96,7 @@ def main(argv=None) -> int:
         print(f"warning: no pixels at this threshold: {''.join(empty)}")
 
     by_char = dict(zip(glyphs.CHARS, bitmaps))
-    width = display.text_width(by_char, args.sample, args.spacing)
+    width = display.text_width(by_char, args.sample, display.fit_spacing(by_char, args.sample, args.spacing))
     if width > display.WIDTH:
         print(f"note: '{args.sample}' is {width} px wide, the display {display.WIDTH} px")
 
@@ -90,7 +116,7 @@ def main(argv=None) -> int:
     print(f"wrote {out}")
 
     fonts_h = FONTS_DIR / "fonts.h"
-    if fonts_h.exists() and f"fontBitmap{args.name}[]" not in fonts_h.read_text():
+    if fonts_h.exists() and firmware_height(args.name) is None:
         print(f"\nA new font: add to {fonts_h}:\n{fonts_h_lines(args.name, args.height)}\n"
               f"and in firmware/src/main.cpp:\n"
               f"Font font{args.name} = Font(fontBitmap{args.name}, fontOffsets{args.name}, FONT{args.name}_HEIGHT);")

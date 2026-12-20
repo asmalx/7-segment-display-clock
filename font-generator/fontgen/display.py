@@ -53,9 +53,18 @@ def put_text(bitmap: np.ndarray, glyphs: dict, text: str, x: int, y: int, spacin
     return bitmap
 
 
+def fit_spacing(glyphs: dict, text: str, spacing: int) -> int:
+    """The spacing the clock view uses: one less until the text fits, at least 1."""
+    while spacing > 1 and text_width(glyphs, text, spacing) > WIDTH:
+        spacing -= 1
+    return spacing
+
+
 def centered_text(glyphs: dict, text: str, spacing: int) -> np.ndarray:
-    """A 36 x 128 bitmap with the text centred across and at the top, as the
-    clock view draws it (or from the left, if it is too wide)."""
+    """A 36 x 128 bitmap of the text as the clock view (drawClock) draws it:
+    at the top, the spacing reduced until it fits (fit_spacing), centred
+    across, or from the left if it is still too wide."""
+    spacing = fit_spacing(glyphs, text, spacing)
     bitmap = np.zeros((HEIGHT, WIDTH), dtype=bool)
     x = max((WIDTH - text_width(glyphs, text, spacing)) // 2, 0)
     return put_text(bitmap, glyphs, text, x, 0, spacing)

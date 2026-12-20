@@ -64,8 +64,12 @@ class FontGeneratorApp:
             self.fit()
 
     def fit(self):
-        if self.path.get():
+        if not self.path.get():
+            return
+        try:
             self.size.set(glyphs.fit_size(self.path.get(), glyphs.CHARS, self.height.get()))
+        except Exception as e:
+            self.status.set(f"Error: {e}")
 
     def bitmaps(self):
         font = glyphs.load_font(self.path.get(), self.size.get())
@@ -91,15 +95,26 @@ class FontGeneratorApp:
             traceback.print_exc()
 
     def export(self):
-        default = cli.FONTS_DIR / f"font{self.name.get()}.cpp"
-        path = filedialog.asksaveasfilename(initialdir=default.parent, initialfile=default.name,
-                                            defaultextension=".cpp")
-        if path:
-            _, bitmaps = self.bitmaps()
-            source = f"size {self.size.get()}, threshold {self.threshold.get()}"
-            with open(path, "w") as f:
-                f.write(encode.generate_cpp(self.name.get(), bitmaps, self.height.get(), source))
-            self.status.set(f"Wrote {path}")
+        try:
+            name, height = self.name.get(), self.height.get()
+            if not self.path.get():
+                raise ValueError("choose a font file first")
+            if not name.isdigit():
+                raise ValueError("the font number must be a number")
+            error = cli.height_error(name, height)
+            if error:
+                raise ValueError(error)
+            default = cli.FONTS_DIR / f"font{name}.cpp"
+            path = filedialog.asksaveasfilename(initialdir=default.parent, initialfile=default.name,
+                                                defaultextension=".cpp")
+            if path:
+                _, bitmaps = self.bitmaps()
+                source = f"size {self.size.get()}, threshold {self.threshold.get()}"
+                with open(path, "w") as f:
+                    f.write(encode.generate_cpp(name, bitmaps, height, source))
+                self.status.set(f"Wrote {path}")
+        except Exception as e:
+            self.status.set(f"Error: {e}")
 
 
 if __name__ == "__main__":

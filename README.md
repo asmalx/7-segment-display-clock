@@ -109,7 +109,7 @@ flowchart LR
 
 ## 3. Gallery
 
-The images were made by a display simulator with the real fonts and the same pixel-to-segment mapping as the firmware. For your own font, `python -m fontgen --preview` makes the same kind of image (see [8.3](#83-font-generator-font-generator)).
+The images were made by a display simulator with the real fonts and the same pixel-to-segment mapping as the firmware. For your own font, `cd font-generator && python -m fontgen ../fonts/MyFont.ttf --dry-run --preview preview.png` makes the same kind of image (see [8.3](#83-font-generator-font-generator)).
 
 **Clock view (firmware, second 42):**
 
@@ -780,7 +780,7 @@ python -m fontgen ../fonts/MyFont.ttf --name 3 --preview preview.png
 | `--only CHARS` | all | Only these characters get pixels; the others stay empty (0 bytes). For a clock-only font: `--only '0123456789:-'` (approx. 1.5 KB instead of 6–9 KB). |
 | `--preview FILE` | — | PNG of `--sample` (default `12:34`) on the 7-segment display, as the clock view draws it. |
 | `--sheet FILE` | — | PNG of all glyphs. |
-| `--spacing P` | `4` | Pixels between glyphs in the preview. |
+| `--spacing P` | `4` | Pixels between glyphs in the preview. Reduced down to 1 if the text is too wide, as the clock does. |
 | `--out FILE` | — | Write to another file. |
 | `--dry-run` | — | Check and preview only; write no C++ file. |
 
@@ -819,7 +819,7 @@ python -m fontgen.gui
 4. Add the font to `firmware/test/test_font/test_font.cpp` (`checkFont`): the test checks that the offsets and the byte counts match.
 5. Make sure the font fits in flash. A full 33 px font needs approx. 6–9 KB.
 
-To replace font 1 or 2, use `--name 1` or `--name 2`: nothing else changes.
+To replace font 1 or 2, use `--name 1` or `--name 2` with the same `--height` as in `fonts.h` (33; the generator refuses another height). Font 1 is the clock font: `RealFonts` in `test_font.cpp` checks its digit widths, so update the expected widths there.
 
 ### 8.5 Choosing a font
 

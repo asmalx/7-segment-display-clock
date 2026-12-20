@@ -54,6 +54,15 @@ class TextTest(unittest.TestCase):
         display.put_text(bitmap, g, "A", 0, 0, 0)
         self.assertFalse(bitmap[0, 1])
 
+    def test_spacing_shrinks_like_the_clock(self):
+        g = {"0": solid(8, 27), ":": solid(8, 8)}
+        # 4 x 27 + 8 = 116: spacing 4 gives 132 > 128, spacing 3 gives 128
+        self.assertEqual(display.fit_spacing(g, "00:00", 4), 3)
+        self.assertEqual(display.fit_spacing(g, "0", 4), 4)
+        self.assertEqual(display.fit_spacing({"W": solid(8, 100)}, "WW", 4), 1)
+        bitmap = display.centered_text(g, "00:00", 4)
+        self.assertTrue(bitmap[:, 0].any() and bitmap[:, 127].any())  # fits exactly, nothing cut
+
     def test_centred_at_the_top(self):
         bitmap = display.centered_text(self.glyphs, "A", 0)
         cols = np.where(bitmap.any(axis=0))[0]
