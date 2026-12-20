@@ -5,7 +5,7 @@
 
 /*
 The built-in fonts, in flash (format: bitmap-font.h). font1.cpp and
-font2.cpp are written by font2bitmap/codegen.py: generate_font_file().
+font2.cpp are written by the font generator (font-generator/, README 8.3).
 
 - Font 1: the clock digits
 - Font 2: the sensor values and text

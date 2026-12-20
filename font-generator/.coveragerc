@@ -1,0 +1,10 @@
+[run]
+source = fontgen
+# the window needs a display; __main__ only calls cli.main()
+omit =
+    fontgen/gui.py
+    fontgen/__main__.py
+
+[report]
+show_missing = true
+fail_under = 95

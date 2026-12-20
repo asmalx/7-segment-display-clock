@@ -1,12 +1,12 @@
 # PlatformIO
 .pio
 .vscode/
-font2bitmap/.vscode/
 
-# Python / Jupyter
+# Python
 __pycache__/
-.ipynb_checkpoints/
 .venv/
+.coverage
+htmlcov/
 
 # Font files are not distributed (see fonts/README.md)
 fonts/*
