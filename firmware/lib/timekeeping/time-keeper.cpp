@@ -1,5 +1,7 @@
 #include "time-keeper.h"
 
+#include <math.h>
+
 static const uint32_t SNAPSHOT_MAGIC = 0x7C10C4A5;
 
 bool isPlausibleTime(int64_t t)
@@ -49,7 +51,7 @@ bool TimeKeeper::restore(const TimeSnapshot &snapshot)
     if (!readTimeSnapshot(snapshot, t))
         return false;
 
-    clock.setEpoch(t);
+    clock.setEpoch(t, 0);
     clockWasSet();
     currentState = State::Restored;
     return true;
@@ -63,20 +65,16 @@ void TimeKeeper::clockWasSet()
 
 void TimeKeeper::correctDrift()
 {
-    // error since the clock was set: running time * rate, whole seconds
+    // error since the clock was set: running time * rate, rounded to whole
+    // seconds (the step comes at 0.5 s of error, so at most 0.5 s remain)
     const double elapsedUs = (double)(clock.runningUs() - correctionStartUs);
-    const int32_t due = (int32_t)(elapsedUs * driftPpm() / 1e12);
+    const int32_t due = (int32_t)lround(elapsedUs * driftPpm() / 1e12);
 
     // a fast clock (+ppm) is stepped back
-    while (correctedSeconds < due)
+    if (due != correctedSeconds)
     {
-        clock.setEpoch(clock.getEpoch() - 1);
-        correctedSeconds++;
-    }
-    while (correctedSeconds > due)
-    {
-        clock.setEpoch(clock.getEpoch() + 1);
-        correctedSeconds--;
+        clock.stepEpoch(correctedSeconds - due);
+        correctedSeconds = due;
     }
 }
 
@@ -99,7 +97,7 @@ bool TimeKeeper::loop(uint32_t nowMs)
     }
 
     drift.addSync((int64_t)t * 1000000 + micros, clock.runningUs());
-    clock.setEpoch(t);
+    clock.setEpoch(t, micros);
     clockWasSet();
     currentState = State::Synced;
     lastSyncMs = nowMs;

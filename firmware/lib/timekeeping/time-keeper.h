@@ -34,10 +34,15 @@ class IEpochClock
 {
 public:
     virtual time_t getEpoch() = 0;
-    virtual void setEpoch(time_t utc) = 0;
+
+    // sets the time: UTC seconds, and the fraction of the second (0..999999)
+    virtual void setEpoch(time_t utc, uint32_t micros) = 0;
+
+    // moves the time by whole seconds; the fraction of the second is kept
+    virtual void stepEpoch(int32_t seconds) = 0;
 
     // Time counted by the clock since it started, in microseconds. It is
-    // never set: setEpoch() does not change it.
+    // never set: setEpoch() and stepEpoch() do not change it.
     virtual int64_t runningUs() = 0;
 
     virtual ~IEpochClock() {}

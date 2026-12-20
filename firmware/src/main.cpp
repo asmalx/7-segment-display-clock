@@ -311,7 +311,7 @@ String statusJson()
   out += ",\"rssi\":";
   out += WiFi.RSSI();
   out += ",\"uptime\":";
-  out += millis() / 1000;
+  out += (uint32_t)(clk.runningUs() / 1000000); // millis() wraps after 49.7 days
 
   // 64 samples, 22.5 min apart, oldest first
   out += ",\"history\":{";

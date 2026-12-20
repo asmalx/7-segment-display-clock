@@ -2,7 +2,7 @@
 
 HardwareClock* HardwareClock::instance = nullptr;
 
-// time_t is 64-bit: reading or writing it is not atomic
+// time_t can be 64-bit (ESP8266): reading or writing it may not be atomic
 #if defined(ESP32)
 #define CLOCK_LOCK() portENTER_CRITICAL(&mux)
 #define CLOCK_UNLOCK() portEXIT_CRITICAL(&mux)
@@ -68,9 +68,19 @@ int64_t HardwareClock::runningUs() {
     return (int64_t)t * 250000 + (since < 250000 ? since : 249999);
 }
 
-void HardwareClock::setEpoch(time_t utc) {
+// The quarter counter gets the fraction of the second, so the next second
+// starts within 250 ms of the true one (before: up to 1 s late).
+void HardwareClock::setEpoch(time_t utc, uint32_t micros) {
     CLOCK_LOCK();
     epoch = utc;
-    flag250 = 0;
+    flag250 = micros < 1000000 ? micros / 250000 : 0;
+    CLOCK_UNLOCK();
+}
+
+// Keeps the quarter counter: a drift step moves exactly whole seconds.
+// (A step with setEpoch() lost 0.375 s on average.)
+void HardwareClock::stepEpoch(int32_t seconds) {
+    CLOCK_LOCK();
+    epoch += seconds;
     CLOCK_UNLOCK();
 }
