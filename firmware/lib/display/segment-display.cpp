@@ -3,7 +3,6 @@
 SegmentDisplayDriver::SegmentDisplayDriver(IMax7219Driver *max7219driver) : driver(max7219driver)
 {
   memset(bitmapBuffer, 0, sizeof(bitmapBuffer));
-  memset(digitOverlay, 0, sizeof(digitOverlay));
   memset(rawBuffer, 0, sizeof(rawBuffer));
 }
 
@@ -59,7 +58,7 @@ void SegmentDisplayDriver::flush()
             encodedDigitValue |= this->valueForPixelLookup[x][y];
         }
       }
-      this->rawBuffer[digitIndex] = encodedDigitValue | digitOverlay[digitIndex];
+      this->rawBuffer[digitIndex] = encodedDigitValue;
     }
   }
 }
@@ -92,7 +91,6 @@ void SegmentDisplayDriver::setBrightness(uint8_t level)
 void SegmentDisplayDriver::clear()
 {
   memset(bitmapBuffer, 0, sizeof(bitmapBuffer));
-  memset(digitOverlay, 0, sizeof(digitOverlay));
   memset(rawBuffer, 0, sizeof(rawBuffer));
 }
 
@@ -136,13 +134,7 @@ void SegmentDisplayDriver::putText(const char *str, IFont *font, uint8_t xPos, u
   }
 }
 
-// sets 7-segment digit at pos
-void SegmentDisplayDriver::putDigit(uint8_t digitValue, uint8_t iPos, uint8_t jPos)
-{
-  if (iPos < BLOCK_ROWS * BLOCKS_VERTICAL && jPos < BLOCK_COLS * BLOCKS_HORIZONTAL)
-    digitOverlay[encodeDigitPos(iPos, jPos)] |= digitValue;
-}
-
+// one pixel of the bitmap; outside the display: ignored
 void SegmentDisplayDriver::setPixel(uint8_t xPos, uint8_t yPos, bool set)
 {
   if (xPos >= pixelsWidth || yPos >= pixelsHeight)

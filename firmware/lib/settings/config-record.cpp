@@ -17,24 +17,6 @@ static_assert(offsetof(StoredConfig, checksum) == sizeof(StoredConfig) - 4, "che
 static const uint16_t SIZED_RECORD_MIN_VERSION = 2;
 static const size_t SIZED_RECORD_MIN_SIZE = 8 + 108 + 4;
 
-// Older formats, read only to migrate them.
-// Before the record format: this struct at address 0. Version 1: in a record.
-struct ConfigDataV1 {
-    char ssid[32];
-    char password[64];
-    float weatherLat;
-    float weatherLon;
-};
-
-struct StoredConfigV1 {
-    uint32_t magic;
-    uint16_t version;
-    uint16_t size;
-    ConfigDataV1 data;
-    uint32_t checksum;
-};
-static_assert(sizeof(StoredConfigV1) == 116, "version 1 layout");
-
 // FNV-1a over the record bytes before the checksum field
 static uint32_t checksumOf(const void *record, size_t checksumOffset)
 {
@@ -205,31 +187,13 @@ static void sanitize(ApplicationConfigData &d)
         memcpy(d.viewSeconds, defaults.viewSeconds, sizeof(d.viewSeconds));
 }
 
-// copies an older format into the current settings
-static void fromV1(const ConfigDataV1 &old, ApplicationConfigData &out)
-{
-    configDefaults(out);
-    memcpy(out.ssid, old.ssid, sizeof(old.ssid));
-    memcpy(out.password, old.password, sizeof(old.password));
-    out.ssid[sizeof(old.ssid) - 1] = '\0';
-    out.password[sizeof(old.password) - 1] = '\0';
-}
-
-// raw ConfigDataV1 at address 0, as the firmware before the record format wrote it
-static bool looksLikeUnversioned(const ConfigDataV1 &d)
-{
-    return isTerminated(d.ssid, sizeof(d.ssid)) &&
-           isTerminated(d.password, sizeof(d.password)) &&
-           isValidSsid(d.ssid);
-}
-
 ConfigLoadResult loadConfig(const uint8_t *eeprom, size_t length, ApplicationConfigData &out)
 {
     configDefaults(out);
-    if (length < sizeof(StoredConfigV1))
+    if (length < SIZED_RECORD_MIN_SIZE)
         return ConfigLoadResult::Defaults;
 
-    // version 2 and later: header, data, checksum at the end of `size` bytes
+    // header, data, checksum at the end of `size` bytes
     uint32_t magic, checksum;
     uint16_t version, size;
     memcpy(&magic, eeprom, 4);
@@ -248,25 +212,6 @@ ConfigLoadResult loadConfig(const uint8_t *eeprom, size_t length, ApplicationCon
             const bool current = version == CONFIG_VERSION && size == sizeof(StoredConfig);
             return current ? ConfigLoadResult::Valid : ConfigLoadResult::Migrated;
         }
-    }
-
-    StoredConfigV1 v1;
-    memcpy(&v1, eeprom, sizeof(v1));
-    if (v1.magic == CONFIG_MAGIC && v1.version == 1 && v1.size == sizeof(StoredConfigV1) &&
-        v1.checksum == checksumOf(&v1, offsetof(StoredConfigV1, checksum)))
-    {
-        fromV1(v1.data, out);
-        sanitize(out);
-        return ConfigLoadResult::Migrated;
-    }
-
-    ConfigDataV1 unversioned;
-    memcpy(&unversioned, eeprom, sizeof(unversioned));
-    if (looksLikeUnversioned(unversioned))
-    {
-        fromV1(unversioned, out);
-        sanitize(out);
-        return ConfigLoadResult::Migrated;
     }
 
     return ConfigLoadResult::Defaults;

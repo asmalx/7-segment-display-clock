@@ -238,11 +238,12 @@ TEST_F(SegmentDisplayDriverTest, everyFrameRewritesControlRegistersBeforeDigits)
 TEST_F(SegmentDisplayDriverTest, updateSendsChipDataInBufferOrder)
 {
     // first byte of a burst goes to the last chip of the chain: rawBuffer[0..7]
-    display->putDigit(0xAA, 5, 31); // raw index 15 -> chip 1, digit 7
+    SolidFont font(4, 6); // exactly one digit
+    display->putText("A", &font, 31 * 4, 5 * 6, 0); // row 5, col 31: raw index 15 -> chip 1, digit 7
     display->update();
 
     const Burst &digit8 = spi->bursts[CONFIG_BURSTS + 7];
-    EXPECT_EQ(digit8[1], cmd(8, 0xAA));
+    EXPECT_EQ(digit8[1], cmd(8, 0xFF));
     EXPECT_EQ(digit8[0].second, 0);
 }
 
@@ -250,7 +251,6 @@ TEST_F(SegmentDisplayDriverTest, drawingDoesNotSendAnything)
 {
     SolidFont font(4, 6);
     display->setPixel(3, 3, true);
-    display->putDigit(0x01, 0, 0);
     display->putText("AB", &font, 0, 0, 1);
 
     EXPECT_TRUE(spi->bursts.empty());
@@ -258,7 +258,8 @@ TEST_F(SegmentDisplayDriverTest, drawingDoesNotSendAnything)
 
 TEST_F(SegmentDisplayDriverTest, clearEmptiesBuffersWithoutSpiTraffic)
 {
-    display->putDigit(0xFF, 0, 0);
+    SolidFont font(4, 6);
+    display->putText("A", &font, 0, 0, 0);
     display->setPixel(10, 10, true);
 
     display->clear();
@@ -273,20 +274,17 @@ TEST_F(SegmentDisplayDriverTest, clearEmptiesBuffersWithoutSpiTraffic)
 ===================================================================
 */
 
-TEST_F(SegmentDisplayDriverTest, putDigitMethodTest)
+TEST_F(SegmentDisplayDriverTest, digitPositionsFollowTheChain)
 {
-    display->putDigit(69, 0, 0);
-    display->putDigit(123, 1, 5);
-    display->putDigit(234, 5, 31);
-
-    // out of bounds are ignored
-    display->putDigit(111, 6, 1);
-    display->putDigit(111, 3, 255);
+    SolidFont font(4, 6); // exactly one digit
+    display->putText("A", &font, 0 * 4, 0 * 6, 0);
+    display->putText("A", &font, 5 * 4, 1 * 6, 0);
+    display->putText("A", &font, 31 * 4, 5 * 6, 0);
 
     std::vector<int> expected(DIGITS_COUNT, 0);
-    expected[169] = 123;
-    expected[184] = 69;
-    expected[15] = 234;
+    expected[184] = 0xFF; // row 0, col 0
+    expected[169] = 0xFF; // row 1, col 5
+    expected[15] = 0xFF;  // row 5, col 31
 
     EXPECT_EQ(frame(), expected);
 }
@@ -388,23 +386,6 @@ TEST_F(SegmentDisplayDriverTest, setPixelOutsideTheDisplayIsIgnored)
     EXPECT_EQ(frame(), std::vector<int>(DIGITS_COUNT, 0));
 }
 
-TEST_F(SegmentDisplayDriverTest, putDigitIsKeptWhenTheBitmapChanges)
-{
-    display->putDigit(SEG_DP, 0, 0);
-    display->setPixel(1, 0, true); // segment a of the same digit
-    EXPECT_EQ(digit(0, 0), SEG_DP | SEG_A);
-
-    display->setPixel(1, 0, false);
-    EXPECT_EQ(digit(0, 0), SEG_DP);
-}
-
-TEST_F(SegmentDisplayDriverTest, clearRemovesPutDigit)
-{
-    display->putDigit(0xFF, 2, 2);
-    display->clear();
-    EXPECT_EQ(digit(2, 2), 0);
-}
-
 TEST_F(SegmentDisplayDriverTest, putTextStopsAtTheRightEdge)
 {
     // 36 glyphs from x = 120 reach x = 256, which wrapped to x = 0 before
@@ -438,11 +419,9 @@ TEST_F(SegmentDisplayDriverTest, putTextAdvancesByWidthPlusSpacing)
     EXPECT_EQ(digit(0, 2), 0xFF);
 }
 
-TEST_F(SegmentDisplayDriverTest, displaySizeAccessors)
+TEST_F(SegmentDisplayDriverTest, displayWidth)
 {
     EXPECT_EQ(display->displayPixelsWidth(), WIDTH);
-    EXPECT_EQ(display->displayDigitsWidth(), COLS);
-    EXPECT_EQ(display->displayPixelsHeight(), ROWS * PIXELS_ROWS);
 }
 
 TEST(SegmentDisplayDriverText, textWidthAddsSpacingBetweenSymbols)

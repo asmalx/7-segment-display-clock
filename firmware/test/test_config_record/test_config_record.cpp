@@ -17,51 +17,6 @@ static ApplicationConfigData sample()
     return d;
 }
 
-// the older formats, as the earlier firmware wrote them
-struct OldData
-{
-    char ssid[32];
-    char password[64];
-    float weatherLat;
-    float weatherLon;
-};
-
-struct OldRecordV1
-{
-    uint32_t magic;
-    uint16_t version;
-    uint16_t size;
-    OldData data;
-    uint32_t checksum;
-};
-
-static OldData oldSample()
-{
-    OldData d;
-    memset(&d, 0, sizeof(d));
-    strcpy(d.ssid, "HomeNet");
-    strcpy(d.password, "secret123");
-    d.weatherLat = 50.45f;
-    d.weatherLon = 30.52f;
-    return d;
-}
-
-static OldRecordV1 sealV1(const OldData &d)
-{
-    OldRecordV1 r;
-    memset(&r, 0, sizeof(r));
-    r.magic = 0xC10C5E77;
-    r.version = 1;
-    r.size = sizeof(OldRecordV1);
-    r.data = d;
-    uint32_t h = 2166136261u;
-    const uint8_t *p = (const uint8_t *)&r;
-    for (size_t i = 0; i < offsetof(OldRecordV1, checksum); i++)
-        h = (h ^ p[i]) * 16777619u;
-    r.checksum = h;
-    return r;
-}
-
 // version 2: the same header, 108 bytes of data (ssid[33] .. weatherLon), checksum
 struct OldRecordV2
 {
@@ -164,61 +119,6 @@ TEST(ConfigRecord, anyFlippedBitIsDetected)
 }
 
 // settings saved by the firmware before the record format: struct at address 0
-TEST(ConfigRecord, unversionedLayoutIsMigrated)
-{
-    OldData legacy = oldSample();
-    auto e = eepromWith(&legacy, sizeof(legacy));
-
-    ApplicationConfigData out;
-    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
-    EXPECT_STREQ(out.ssid, "HomeNet");
-    EXPECT_STREQ(out.password, "secret123");
-}
-
-TEST(ConfigRecord, version1RecordIsMigrated)
-{
-    OldRecordV1 rec = sealV1(oldSample());
-    auto e = eepromWith(&rec, sizeof(rec));
-
-    ApplicationConfigData out;
-    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
-    EXPECT_STREQ(out.ssid, "HomeNet");
-    EXPECT_STREQ(out.password, "secret123");
-}
-
-TEST(ConfigRecord, damagedVersion1RecordIsNotTrusted)
-{
-    OldRecordV1 rec = sealV1(oldSample());
-    rec.data.password[0] ^= 1; // checksum no longer matches
-    auto e = eepromWith(&rec, sizeof(rec));
-
-    ApplicationConfigData out;
-    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
-}
-
-TEST(ConfigRecord, legacyWithGarbageInTheOldLocationKeepsWiFi)
-{
-    OldData legacy = oldSample();
-    legacy.weatherLat = NAN;
-    legacy.weatherLon = 1e30f;
-    auto e = eepromWith(&legacy, sizeof(legacy));
-
-    ApplicationConfigData out;
-    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
-    EXPECT_STREQ(out.ssid, "HomeNet");
-}
-
-TEST(ConfigRecord, unterminatedStringsAreRejected)
-{
-    OldData legacy;
-    memset(&legacy, 'A', sizeof(legacy));
-    auto e = eepromWith(&legacy, sizeof(legacy));
-
-    ApplicationConfigData out;
-    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
-    EXPECT_STREQ(out.ssid, "");
-}
-
 TEST(ConfigRecord, tooShortBufferGivesDefaults)
 {
     StoredConfig rec = sealConfig(sample());
