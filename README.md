@@ -557,7 +557,7 @@ flowchart TB
 | RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory. Restored only after a software, watchdog or crash reset. |
 | `EnvSensorAHT20BMP280` | `env-sensor.*` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
-| `WifiLink` | `network/wifi-link.*` | Station mode, or the setup access point while the stored network is retried. |
+| `WifiLink` | `network/wifi-link.*`, `wifi-schedule.h` | Station mode, or the setup access point while the stored networks are retried. The timing rules (when to try which network) are in `lib/network/wifi-schedule.h`, tested on the PC. |
 | `WebUi` | `web/web-ui.*`, `web/dashboard-page.h` | HTTP server and pages, mDNS. |
 | `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and display settings in EEPROM with checksum. Validates input. |
 | `Logger` | `logger.h` | Serial log, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
@@ -964,6 +964,7 @@ make coverage            # in the repository root: both modules, HTML in firmwar
 | Settings record | Blank and damaged EEPROM, any flipped bit, shorter records from older versions, UTF-8 SSID up to 32 bytes, password and settings checks. |
 | Quick restarts | The third quick start forces setup; a normal start resets the count; a new chip counts from 1. |
 | Wi-Fi networks | Add, update, full list, remove and move up, damaged place dropped, connect order by signal (best of duplicates, stored order for equal signals, networks not found last). |
+| Wi-Fi timing | Setup AP: a 15 s try after each 2 min pause, 10 min first after forced setup, never while a phone is connected, a phone that joins stops a try, `millis()` overflow. Station: lost once, the next network after 1 min then every 20 s, never with one network. |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
 | AHT20 protocol | Value conversion, busy and missing sensor, CRC: every single-bit error. |
 | Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
@@ -1005,6 +1006,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   │   ├── timekeeping/         Time validation, sync rules, drift measurement
 │   │   ├── sensing/             Sensor filter, AHT20 protocol, history buffer
 │   │   ├── settings/            Settings record, defaults, checksum, migration, input checks
+│   │   ├── network/             Wi-Fi timing: when to try which stored network
 │   │   └── util/                Log buffer, view rotation
 │   └── test/                    GoogleTest unit tests (env:native)
 ├── .github/workflows/ci.yml     CI: unit tests, coverage and firmware builds
