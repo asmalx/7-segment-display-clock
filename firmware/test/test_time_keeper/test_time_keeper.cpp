@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <deque>
+#include <math.h>
 
 #include "time-keeper.h"
 
@@ -17,11 +19,20 @@ public:
     int sets = 0;
     int64_t running = 0;
 
+    uint32_t micros = 0; // the fraction given with the last setEpoch()
+    int steps = 0;
+
     time_t getEpoch() override { return epoch; }
-    void setEpoch(time_t utc) override
+    void setEpoch(time_t utc, uint32_t us) override
     {
         epoch = utc;
+        micros = us;
         sets++;
+    }
+    void stepEpoch(int32_t seconds) override
+    {
+        epoch += seconds;
+        steps++;
     }
     int64_t runningUs() override { return running; }
 };
@@ -289,6 +300,7 @@ TEST_F(TimeKeeperTest, noCorrectionWhileTheTimeIsUnknown)
     clock.running = 100000LL * 1000000;
     keeper.loop(0);
     EXPECT_EQ(clock.sets, 0);
+    EXPECT_EQ(clock.steps, 0); // drift steps too
 }
 
 TEST_F(TimeKeeperTest, ownEstimateReplacesTheStoredDrift)
@@ -317,6 +329,150 @@ TEST_F(TimeKeeperTest, syncFractionIsUsed)
     source.pending = {T_2025 + 12 * 3600};
     keeper.loop(1000);
     EXPECT_NEAR(keeper.driftPpm(), 0.0, 0.001);
+}
+
+TEST_F(TimeKeeperTest, syncPassesTheFractionToTheClock)
+{
+    source.micros = 750000;
+    source.pending = {T_2025};
+    keeper.loop(0);
+    EXPECT_EQ(clock.micros, 750000u);
+}
+
+TEST_F(TimeKeeperTest, driftStepsMoveTheClockWithoutSettingIt)
+{
+    keeper.setStoredDrift(20.0f);
+    source.pending = {T_2025};
+    keeper.loop(0);
+    clock.running = 150000LL * 1000000; // 3 s of error: one step of 3 s
+    clock.epoch = T_2025 + 150003;
+    keeper.loop(1000);
+    EXPECT_EQ(clock.epoch, T_2025 + 150000);
+    EXPECT_EQ(clock.sets, 1);  // only the sync
+    EXPECT_EQ(clock.steps, 1); // the fraction of the second is kept
+}
+
+/*
+===================================================================
+                Long time without network (simulation)
+===================================================================
+*/
+
+// A clock with an oscillator that runs `ppm` too fast, like a real crystal.
+// Its time follows from the oscillator, the last set time and the steps.
+class SimulatedClock : public IEpochClock
+{
+public:
+    explicit SimulatedClock(double ppm) : ppm(ppm) {}
+
+    // advances the true time; the oscillator counts a little more or less
+    void advanceTrueUs(int64_t us)
+    {
+        trueUs += us;
+        running = (int64_t)((double)trueUs * (1.0 + ppm * 1e-6));
+    }
+    int64_t trueUs = 0;
+
+    time_t getEpoch() override { return base + steps + (time_t)((running - baseRunning + baseMicros) / 1000000); }
+    void setEpoch(time_t utc, uint32_t micros) override
+    {
+        base = utc;
+        baseMicros = micros;
+        baseRunning = running;
+        steps = 0;
+    }
+    void stepEpoch(int32_t seconds) override { steps += seconds; }
+    int64_t runningUs() override { return running; }
+
+private:
+    double ppm;
+    int64_t running = 0;
+    time_t base = 0;
+    uint32_t baseMicros = 0;
+    int64_t baseRunning = 0;
+    int64_t steps = 0;
+};
+
+// Gives the true time once when asked: one NTP sync.
+class SimulatedNtp : public ITimeSource
+{
+public:
+    explicit SimulatedNtp(SimulatedClock &c) : clock(c) {}
+    bool due = false;
+    bool takeSyncedTime(time_t &out, uint32_t &micros) override
+    {
+        if (!due)
+            return false;
+        due = false;
+        const int64_t now = (int64_t)T_2025 * 1000000 + clock.trueUs;
+        out = (time_t)(now / 1000000);
+        micros = (uint32_t)(now % 1000000);
+        return true;
+    }
+
+private:
+    SimulatedClock &clock;
+};
+
+// Worst error in seconds over `days` without network, checked every minute.
+static double worstOfflineError(SimulatedClock &clock, TimeKeeper &keeper, int days)
+{
+    double worst = 0;
+    for (int64_t minute = 0; minute < days * 24LL * 60; minute++)
+    {
+        clock.advanceTrueUs(60LL * 1000000);
+        keeper.loop(0);
+        const double trueSeconds = (double)T_2025 + clock.trueUs / 1e6;
+        worst = std::max(worst, fabs((double)clock.getEpoch() - trueSeconds));
+    }
+    return worst;
+}
+
+TEST(OfflineAccuracy, withoutCorrectionA20PpmClockIsOffByAboutAMinuteIn30Days)
+{
+    SimulatedClock clock(20.0);
+    SimulatedNtp ntp(clock);
+    TimeKeeper keeper(clock, ntp);
+    ntp.due = true;
+    keeper.loop(0);
+    // the baseline for this test: 20 ppm * 30 days = 51.8 s
+    EXPECT_GT(worstOfflineError(clock, keeper, 30), 50.0);
+}
+
+TEST(OfflineAccuracy, storedDriftKeepsTheTimeFor30Days)
+{
+    for (double ppm : {20.0, -35.0, 120.0})
+    {
+        SimulatedClock clock(ppm);
+        SimulatedNtp ntp(clock);
+        TimeKeeper keeper(clock, ntp);
+        keeper.setStoredDrift((float)ppm); // measured before a restart
+        ntp.due = true;
+        keeper.loop(0);
+        // whole-second display: up to 1 s, plus up to 0.5 s before a step
+        EXPECT_LT(worstOfflineError(clock, keeper, 30), 1.5 + 1e-3) << ppm << " ppm";
+    }
+}
+
+TEST(OfflineAccuracy, measuredDriftKeepsTheTimeFor30Days)
+{
+    // hourly syncs for 2 days measure the drift, then the network is gone
+    SimulatedClock clock(37.0);
+    SimulatedNtp ntp(clock);
+    TimeKeeper keeper(clock, ntp);
+    for (int hour = 0; hour <= 48; hour++)
+    {
+        ntp.due = true;
+        keeper.loop(0);
+        clock.advanceTrueUs(3600LL * 1000000);
+    }
+    ntp.due = true;
+    keeper.loop(0);
+    ASSERT_TRUE(keeper.driftEstimate().hasEstimate());
+    // the simulated sync has no network delay, so the estimate is almost exact;
+    // each 0.1 ppm left would add 0.26 s in 30 days
+    EXPECT_NEAR(keeper.driftPpm(), 37.0, 0.05);
+    EXPECT_LT(worstOfflineError(clock, keeper, 30), 1.6);
 }
 
 /*

@@ -15,7 +15,7 @@ Software clock driven by a 250 ms timer.
 
 It keeps UTC seconds. getTime() converts to local time with the TZ rule
 set by setenv("TZ", ...) / configTime(). The clock is only changed by
-setEpoch(): see TimeKeeper.
+setEpoch() and stepEpoch(): see TimeKeeper. Resolution: 250 ms.
 */
 class HardwareClock : public IEpochClock {
 private:
@@ -51,6 +51,7 @@ public:
 
     // IEpochClock: UTC seconds
     time_t getEpoch() override;
-    void setEpoch(time_t utc) override;
+    void setEpoch(time_t utc, uint32_t micros) override;
+    void stepEpoch(int32_t seconds) override;
     int64_t runningUs() override;
 };
