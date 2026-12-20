@@ -20,10 +20,6 @@ uint8_t Font::getSymbolWidth(char c) {
   return (uint8_t)((symbolBytes(c) * 8u) / symbolsHeight);
 }
 
-uint8_t Font::getSymbolsHeight(char) {
-  return symbolsHeight;
-}
-
 bool Font::drawSymbol(char c, uint8_t xPos, uint8_t yPos, uint8_t xMax, uint8_t yMax, uint8_t *arr) {
   const uint8_t width = getSymbolWidth(c);
   if (xPos > xMax || yPos > yMax)

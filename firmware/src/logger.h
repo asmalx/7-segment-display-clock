@@ -17,7 +17,6 @@ public:
 
     void info(const String &msg) { info(msg.c_str()); }
     void warn(const String &msg) { warn(msg.c_str()); }
-    void error(const String &msg) { error(msg.c_str()); }
 
     // newest log lines, oldest first
     const char *getHistory() const { return history.c_str(); }

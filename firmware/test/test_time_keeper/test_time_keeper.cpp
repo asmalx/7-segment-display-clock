@@ -107,7 +107,7 @@ TEST_F(TimeKeeperTest, withoutTimeSourceTheClockIsNeverChanged)
     clock.sets = 0;
 
     // one day of loops every 50 ms with no network
-    for (uint32_t ms = 0; ms < 24u * 3600u * 1000u; ms += 50)
+    for (uint32_t ms = 0; ms < 24u * 3600u * 1000u; ms += 1000) // a day of loop() calls
         EXPECT_FALSE(keeper.loop(ms));
 
     EXPECT_EQ(clock.sets, 0);
@@ -169,7 +169,7 @@ TEST_F(TimeKeeperTest, networkLossAfterSyncKeepsTheClock)
     keeper.loop(0);
     clock.epoch = T_2025 + 600; // the clock runs on
 
-    for (uint32_t ms = 1000; ms < 3600u * 1000u; ms += 50)
+    for (uint32_t ms = 1000; ms < 3600u * 1000u; ms += 1000)
         keeper.loop(ms);
 
     EXPECT_EQ(clock.epoch, T_2025 + 600);

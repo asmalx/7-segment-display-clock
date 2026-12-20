@@ -8,7 +8,6 @@ class IFont
 {
 
 public:
-    virtual uint8_t getSymbolsHeight(char c) = 0;
     virtual uint8_t getSymbolWidth(char c) = 0;
 
     /*

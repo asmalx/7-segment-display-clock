@@ -12,7 +12,6 @@ from . import display, encode, glyphs
 
 REPO = Path(__file__).resolve().parents[2]
 FONTS_DIR = REPO / "firmware" / "lib" / "fonts"
-DISPLAY_HEIGHT = display.HEIGHT
 
 
 def parse_args(argv):
@@ -36,8 +35,8 @@ def parse_args(argv):
     p.add_argument("--spacing", type=int, default=4,
                    help="pixels between glyphs in --preview, reduced as the clock does if too wide (default 4)")
     args = p.parse_args(argv)
-    if not 8 <= args.height <= DISPLAY_HEIGHT:
-        p.error(f"--height must be 8..{DISPLAY_HEIGHT}")
+    if not 8 <= args.height <= display.HEIGHT:
+        p.error(f"--height must be 8..{display.HEIGHT}")
     if not 0 <= args.threshold <= 255:
         p.error("--threshold must be 0..255")
     if not args.name.isdigit():

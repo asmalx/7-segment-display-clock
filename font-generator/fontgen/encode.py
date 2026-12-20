@@ -23,10 +23,9 @@ def encode_glyph(bitmap: np.ndarray) -> list[int]:
     return [int(v) for v in np.packbits(bits, bitorder="little")]
 
 
-def decode_glyph(data: list[int], height: int, width: int | None = None) -> np.ndarray:
+def decode_glyph(data: list[int], height: int) -> np.ndarray:
     """Bytes -> glyph bitmap; the width from the byte count, as in the firmware."""
-    if width is None:
-        width = len(data) * 8 // height
+    width = len(data) * 8 // height
     bits = np.unpackbits(np.array(data, dtype=np.uint8), bitorder="little")
     return bits[: height * width].reshape(width, height).T.astype(bool)
 
@@ -66,7 +65,7 @@ def generate_cpp(name: str, bitmaps: list[np.ndarray], height: int, source: str 
 
 
 def parse_cpp(text: str, name: str) -> tuple[list[int], list[int]]:
-    """(bitmap bytes, offsets) from a font<name>.cpp, for the preview and tests."""
+    """(bitmap bytes, offsets) from a font<name>.cpp: reads an existing font back (to check it or preview it)."""
     import re
 
     def array(symbol):

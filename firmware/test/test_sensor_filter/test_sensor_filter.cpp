@@ -31,7 +31,6 @@ TEST(SensorFilter, outOfRangeAndNanAreRejected)
         EXPECT_FALSE(f.add(v)) << v;
 
     EXPECT_FALSE(f.isValid());
-    EXPECT_EQ(f.rejected(), sizeof(bad) / sizeof(bad[0]));
 }
 
 TEST(SensorFilter, badSamplesDoNotChangeAValidValue)

@@ -37,7 +37,6 @@ void configDefaults(ApplicationConfigData &out)
     out.nightFromHour = DEFAULT_NIGHT_FROM_HOUR;
     out.nightToHour = DEFAULT_NIGHT_TO_HOUR;
     memcpy(out.viewSeconds, DEFAULT_VIEW_SECONDS, sizeof(out.viewSeconds));
-    out.driftPpm = 0.0f;
 }
 
 
@@ -51,11 +50,6 @@ StoredConfig sealConfig(const ApplicationConfigData &data)
     c.data = data;
     c.checksum = checksumOf(&c, offsetof(StoredConfig, checksum));
     return c;
-}
-
-static bool isTerminated(const char *s, size_t size)
-{
-    return memchr(s, '\0', size) != nullptr;
 }
 
 bool isValidSsid(const char *ssid)
@@ -147,9 +141,9 @@ const char *settingsError(const ApplicationConfigData &d)
 {
     if (!isValidTimeZone(d.timeZone))
         return "Time zone: a POSIX TZ rule, for example CET-1CEST,M3.5.0,M10.5.0/3.";
-    if (d.brightness > 15 || d.nightBrightness > 15)
+    if (d.brightness > MAX_BRIGHTNESS || d.nightBrightness > MAX_BRIGHTNESS)
         return "Brightness: 0 to 15.";
-    if (d.nightFromHour > 23 || d.nightToHour > 23)
+    if (d.nightFromHour > MAX_HOUR || d.nightToHour > MAX_HOUR)
         return "Night hours: 0 to 23.";
     if (!isValidDrift(d.driftPpm))
         return "Clock drift: -500 to 500 ppm.";
@@ -176,13 +170,13 @@ static void sanitize(ApplicationConfigData &d)
             removeWifiNetwork(d, i);
     }
     memset(d.reserved2, 0, sizeof(d.reserved2));
-    if (!isTerminated(d.timeZone, sizeof(d.timeZone)) || !isValidTimeZone(d.timeZone))
+    if (!memchr(d.timeZone, '\0', sizeof(d.timeZone)) || !isValidTimeZone(d.timeZone))
         memcpy(d.timeZone, defaults.timeZone, sizeof(d.timeZone));
-    if (d.brightness > 15)
+    if (d.brightness > MAX_BRIGHTNESS)
         d.brightness = defaults.brightness;
-    if (d.nightBrightness > 15)
+    if (d.nightBrightness > MAX_BRIGHTNESS)
         d.nightBrightness = defaults.nightBrightness;
-    if (d.nightFromHour > 23 || d.nightToHour > 23)
+    if (d.nightFromHour > MAX_HOUR || d.nightToHour > MAX_HOUR)
     {
         d.nightFromHour = defaults.nightFromHour;
         d.nightToHour = defaults.nightToHour;

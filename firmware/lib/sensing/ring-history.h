@@ -18,14 +18,7 @@ public:
             count++;
     }
 
-    void clear()
-    {
-        next = 0;
-        count = 0;
-    }
-
     size_t size() const { return count; }
-    static constexpr size_t capacity() { return N; }
 
     // oldest first; i must be < size()
     const T &at(size_t i) const
