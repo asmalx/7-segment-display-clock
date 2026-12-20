@@ -40,10 +40,7 @@ uint8_t SegmentDisplayDriver::encodeDigitPos(uint8_t row, uint8_t col)
   return digitPositionLookup[digitPos] + blockPos;
 }
 
-/*
-Encodes flat display pixels buffer into raw diplay array.
-*/
-void SegmentDisplayDriver::encodeBitmap(uint8_t *inputBitmapFlat)
+void SegmentDisplayDriver::flush()
 {
   // iterate over digits rows and cols
   for (uint8_t i = 0; i < BLOCKS_VERTICAL * BLOCK_ROWS; i++)
@@ -58,7 +55,7 @@ void SegmentDisplayDriver::encodeBitmap(uint8_t *inputBitmapFlat)
       {
         for (uint8_t y = 0; y < PIXELS_COLS; y++)
         {
-          uint8_t pxl = inputBitmapFlat[j * PIXELS_COLS + y + (i * PIXELS_ROWS + x) * PIXELS_COLS * BLOCKS_HORIZONTAL * BLOCK_COLS];
+          uint8_t pxl = bitmapBuffer[j * PIXELS_COLS + y + (i * PIXELS_ROWS + x) * PIXELS_COLS * BLOCKS_HORIZONTAL * BLOCK_COLS];
           if (pxl > 0)
             encodedDigitValue |= this->valueForPixelLookup[x][y];
         }
@@ -66,14 +63,6 @@ void SegmentDisplayDriver::encodeBitmap(uint8_t *inputBitmapFlat)
       this->rawBuffer[digitIndex] = encodedDigitValue | digitOverlay[digitIndex];
     }
   }
-}
-
-void SegmentDisplayDriver::flush()
-{
-  if (!dirty)
-    return;
-  encodeBitmap(bitmapBuffer);
-  dirty = false;
 }
 
 void SegmentDisplayDriver::sendToAllChips(uint8_t address, uint8_t value)
@@ -106,7 +95,6 @@ void SegmentDisplayDriver::clear()
   memset(bitmapBuffer, 0, sizeof(bitmapBuffer));
   memset(digitOverlay, 0, sizeof(digitOverlay));
   memset(rawBuffer, 0, sizeof(rawBuffer));
-  dirty = false;
 }
 
 void SegmentDisplayDriver::update()
@@ -147,17 +135,13 @@ void SegmentDisplayDriver::putText(const char *str, IFont *font, uint8_t xPos, u
     font->drawSymbol(str[idx], (uint8_t)x, yPos, pixelsWidth - 1, pixelsHeight - 1, bitmapBuffer);
     x += font->getSymbolWidth(str[idx]) + spacingPixels;
   }
-  dirty = true;
 }
 
 // sets 7-segment digit at pos
 void SegmentDisplayDriver::putDigit(uint8_t digitValue, uint8_t iPos, uint8_t jPos)
 {
   if (iPos < BLOCK_ROWS * BLOCKS_VERTICAL && jPos < BLOCK_COLS * BLOCKS_HORIZONTAL)
-  {
-    digitOverlay[encodeDigitPos(iPos, jPos)] |= digitValue; // TODO: add MODE
-    dirty = true;
-  }
+    digitOverlay[encodeDigitPos(iPos, jPos)] |= digitValue;
 }
 
 void SegmentDisplayDriver::setPixel(uint8_t xPos, uint8_t yPos, bool set)
@@ -165,5 +149,4 @@ void SegmentDisplayDriver::setPixel(uint8_t xPos, uint8_t yPos, bool set)
   if (xPos >= pixelsWidth || yPos >= pixelsHeight)
     return;
   bitmapBuffer[xPos + pixelsWidth * yPos] = set ? 1 : 0;
-  dirty = true;
 }

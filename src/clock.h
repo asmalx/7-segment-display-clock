@@ -31,12 +31,7 @@ private:
     portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 #endif
 
-    // ISR handler
-#if defined(ESP32)
     static void IRAM_ATTR onTickISR();
-#elif defined(ESP8266)
-    static void onTickISR();
-#endif
 
 public:
     HardwareClock();

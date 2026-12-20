@@ -25,15 +25,6 @@ static float medianOf(const float *values, uint8_t n)
 SensorFilter::SensorFilter(float minValid, float maxValid, float maxStep)
     : minValid(minValid), maxValid(maxValid), maxStep(maxStep)
 {
-    reset();
-}
-
-void SensorFilter::reset()
-{
-    count = 0;
-    pos = 0;
-    pendingCount = 0;
-    failures = 0;
 }
 
 void SensorFilter::push(float sample)

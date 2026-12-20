@@ -32,8 +32,6 @@ public:
     float value() const;
     bool isValid() const;
 
-    void reset();
-
     uint32_t rejected() const { return rejectedCount; }
 
 private:

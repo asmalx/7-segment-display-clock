@@ -45,7 +45,6 @@ public:
 
     const char *c_str() const { return buffer; }
     size_t size() const { return length; }
-    static constexpr size_t capacity() { return CAPACITY; }
 
 private:
     char buffer[CAPACITY + 1];

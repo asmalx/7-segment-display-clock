@@ -2,19 +2,13 @@
 
 #include "aht20-protocol.h"
 
-// -------------------------------------------------------------
-
 void EnvSensorAHT20BMP280::initialize() {
     Wire.begin(SDA_PIN, SCL_PIN);
-
-    reset();
 
     ahtReady = initAht();
     bmpReady = initBmp();
     lastInitTryMs = millis();
 }
-
-// -------------------------------------------------------------
 
 bool EnvSensorAHT20BMP280::ahtWrite(const uint8_t *cmd, uint8_t length) {
     Wire.beginTransmission(aht20::ADDRESS);
@@ -68,19 +62,6 @@ bool EnvSensorAHT20BMP280::initBmp() {
     return false;
 }
 
-// -------------------------------------------------------------
-
-void EnvSensorAHT20BMP280::reset() {
-    temperature.reset();
-    humidity.reset();
-    pressure.reset();
-
-    history.clear();
-    lastHistoryMillis = millis();
-}
-
-// -------------------------------------------------------------
-
 void EnvSensorAHT20BMP280::readAht() {
     if (!ahtReady) {
         temperature.addFailure();
@@ -130,8 +111,6 @@ void EnvSensorAHT20BMP280::readBmp() {
         bmpReady = false; // search again later
 }
 
-// -------------------------------------------------------------
-
 void EnvSensorAHT20BMP280::update() {
     uint32_t now = millis();
 
@@ -146,17 +125,8 @@ void EnvSensorAHT20BMP280::update() {
     readAht();
     readBmp();
 
-    // --- Append to 24h history periodically ---
     if (now - lastHistoryMillis >= historyPeriod) {
         history.push({temperature.value(), humidity.value(), pressure.value()});
         lastHistoryMillis = now;
     }
-}
-
-// -------------------------------------------------------------
-
-EnvSample EnvSensorAHT20BMP280::getHistory(uint8_t idx) {
-    if (idx >= history.size())
-        return {NAN, NAN, NAN};
-    return history.at(idx);
 }

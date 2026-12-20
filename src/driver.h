@@ -9,17 +9,11 @@
 #include "imax7219driver.h"
 
 /*
-Decoders for transorming data to 7seg display format. Module represents an
-interface for 7seg display.
+The display as a bitmap of 128 x 36 pixels (4 x 6 pixels per digit).
 
-Due to specifics of 7seg display design, adressing segments is tricky.
-There are 2 main methods:
-
-1. encodeDigitPos(i,j) - allows to access ij-th digit on display. Returns an index of
-uint8 buffer, which represents state of selected digit.
-
-2. encodeBitmap(bitmap, display_buffer) - converts regular image bitmap into display buffer data
-
+Drawing (putText, setPixel, putDigit) only changes the buffers. update()
+encodes the bitmap into one segment byte per digit, in the order of the
+MAX7219 chain (see encodeDigitPos), and sends the frame.
 */
 
 // display 'blocks' structure
@@ -64,9 +58,6 @@ private:
     // what the chips get: one segment byte per digit, in chain order
     uint8_t rawBuffer[DIGITS_COUNT];
 
-    // rawBuffer must be rebuilt from bitmapBuffer and digitOverlay
-    bool dirty = false;
-
     uint8_t brightness = 0;
 
     IMax7219Driver *driver; // not owned
@@ -100,13 +91,7 @@ private:
     // Decode digit position in raw buffer based on row and column
     uint8_t encodeDigitPos(uint8_t row, uint8_t col);
 
-    /*
-     takes bitmap array[BLOCKS_VERTICAL * BLOCK_ROWS * PIXELS_ROWS * BLOCKS_HORIZONTAL * BLOCK_COLS * PIXELS_COLS] (flattened, rows-by-rows)
-      and converts it to 7seg display data buffer [BLOCKS_VERTICAL * BLOCK_ROWS * BLOCKS_HORIZONTAL * BLOCK_COLS].
-    */
-    void encodeBitmap(uint8_t *inputBitmapFlat);
-
-    // rebuild rawBuffer if the bitmap or the overlay changed
+    // rebuilds rawBuffer from bitmapBuffer and digitOverlay
     void flush();
 
     // write one register with the same value to all chips
@@ -134,9 +119,9 @@ public:
     void update();
 
     // width in pixels of str drawn with font and spacing (no spacing after the last symbol)
-  static uint16_t textWidth(const char *str, IFont *font, uint8_t spacingPixels);
+    static uint16_t textWidth(const char *str, IFont *font, uint8_t spacingPixels);
 
-  void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
+    void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
     void putDigit(uint8_t digitValue, uint8_t iPos, uint8_t jPos);
     void setPixel(uint8_t xPos, uint8_t yPos, bool set);
 

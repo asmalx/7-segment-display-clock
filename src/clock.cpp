@@ -2,23 +2,23 @@
 
 HardwareClock* HardwareClock::instance = nullptr;
 
-// -------------------------------------------------------------
+// time_t is 64-bit: reading or writing it is not atomic
+#if defined(ESP32)
+#define CLOCK_LOCK() portENTER_CRITICAL(&mux)
+#define CLOCK_UNLOCK() portEXIT_CRITICAL(&mux)
+#else
+#define CLOCK_LOCK() noInterrupts()
+#define CLOCK_UNLOCK() interrupts()
+#endif
 
 HardwareClock::HardwareClock() {
     instance = this;
 }
 
-// -------------------------------------------------------------
-
 void HardwareClock::initialize() {
-    flag250 = 0;
-
 #if defined(ESP8266)
-    // 250 ms periodic ISR
     ticker.attach_ms(250, HardwareClock::onTickISR);
-
 #elif defined(ESP32)
-    // Use hardware timer
     timer = timerBegin(0, 80, true);         // 80 MHz / 80 = 1 MHz
     timerAttachInterrupt(timer, HardwareClock::onTickISR, true);
     timerAlarmWrite(timer, 250000, true);    // 250 ms
@@ -26,32 +26,18 @@ void HardwareClock::initialize() {
 #endif
 }
 
-// -------------------------------------------------------------
-
-#if defined(ESP32)
-void IRAM_ATTR HardwareClock::onTickISR()
-#elif defined(ESP8266)
-void HardwareClock::onTickISR()
-#endif
-{
-    if (!instance) return;
-
+void IRAM_ATTR HardwareClock::onTickISR() {
 #if defined(ESP32)
     portENTER_CRITICAL_ISR(&instance->mux);
 #endif
-
-    instance->flag250++;
-    if (instance->flag250 >= 4) {
+    if (++instance->flag250 >= 4) {
         instance->epoch++;
         instance->flag250 = 0;
     }
-
 #if defined(ESP32)
     portEXIT_CRITICAL_ISR(&instance->mux);
 #endif
 }
-
-// -------------------------------------------------------------
 
 tm HardwareClock::getTime() {
     time_t copy = getEpoch();
@@ -60,50 +46,20 @@ tm HardwareClock::getTime() {
     return t;
 }
 
-// -------------------------------------------------------------
-
 uint8_t HardwareClock::event250millis() {
-    uint8_t f;
-#if defined(ESP32)
-    portENTER_CRITICAL(&mux);
-    f = flag250;
-    portEXIT_CRITICAL(&mux);
-#else
-    noInterrupts();
-    f = flag250;
-    interrupts();
-#endif
-    return f;
+    return flag250; // one byte: atomic
 }
 
-// -------------------------------------------------------------
-
 time_t HardwareClock::getEpoch() {
-    time_t copy;
-#if defined(ESP32)
-    portENTER_CRITICAL(&mux);
-    copy = epoch;
-    portEXIT_CRITICAL(&mux);
-#else
-    noInterrupts();
-    copy = epoch;
-    interrupts();
-#endif
+    CLOCK_LOCK();
+    time_t copy = epoch;
+    CLOCK_UNLOCK();
     return copy;
 }
 
-// -------------------------------------------------------------
-
 void HardwareClock::setEpoch(time_t utc) {
-#if defined(ESP32)
-    portENTER_CRITICAL(&mux);
+    CLOCK_LOCK();
     epoch = utc;
     flag250 = 0;
-    portEXIT_CRITICAL(&mux);
-#else
-    noInterrupts();
-    epoch = utc;
-    flag250 = 0;
-    interrupts();
-#endif
+    CLOCK_UNLOCK();
 }

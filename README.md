@@ -460,17 +460,15 @@ flowchart TB
     end
     subgraph Services
         clk["HardwareClock<br/>clock.*"]
-        env["EnvSensorAHT20BMP280 : IEnvSensor<br/>climateSensor.*"]
+        env["EnvSensorAHT20BMP280<br/>climateSensor.*"]
         net["EthernetClient<br/>web-client.*"]
         cfg["ApplicationConfig<br/>application-config.*"]
-        log["SimpleSerialLogger : Logger<br/>logger.*"]
-        fmt["DataFormatter<br/>formatter.h"]
+        log["Logger<br/>logger.h"]
     end
     main --> sdd
     main --> clk
     main --> env
     main --> net
-    main --> fmt
     sdd --> font
     sdd --> max
     max --> spi[("SPI bus")]
@@ -489,12 +487,11 @@ flowchart TB
 | `TimeKeeper` | `time-keeper.*` | Sets the clock only from a valid NTP time or snapshot. No Arduino dependency. |
 | `NtpTimeSource` | `ntp-time-source.*` | Background SNTP, reports each completed sync. |
 | RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory. Restored only after a software, watchdog or crash reset. |
-| `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
+| `EnvSensorAHT20BMP280` | `climateSensor.*` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
 | `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS. |
 | `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and location in EEPROM with checksum. Validates input. |
-| `SimpleSerialLogger` | `logger.*` | Serial log with color, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
-| `DataFormatter` | `formatter.h` | Formats time and weather strings. |
+| `Logger` | `logger.h` | Serial log, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
 
 ### 7.3 Display driver API
 
@@ -886,13 +883,11 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── sensor-filter.*          Sensor value validation (no Arduino dependency)
 │   ├── ring-history.h           Fixed-size history buffer (no Arduino dependency)
 │   ├── view-cycle.h             Display view rotation (no Arduino dependency)
-│   ├── IClimateSensor.h         Sensor interface
 │   ├── web-client.*             Wi-Fi, web UI, NTP
 │   ├── application-config.*     EEPROM settings
 │   ├── config-record.*          Settings record, checksum, input checks (no Arduino dependency)
-│   ├── logger.*                 Serial logger
-│   ├── log-history.h            Log history buffer (no Arduino dependency)
-│   └── formatter.h              String formatting
+│   ├── logger.h                 Serial logger
+│   └── log-history.h            Log history buffer (no Arduino dependency)
 ├── test/test_display_driver/    GoogleTest unit tests (env:native)
 ├── .github/workflows/ci.yml     CI: unit tests and firmware builds
 ├── font2bitmap/                 Font generator (Python) and notebooks

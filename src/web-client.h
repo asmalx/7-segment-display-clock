@@ -6,7 +6,6 @@
 
     #include <WiFi.h>
     #include <WebServer.h>
-    #include <HTTPClient.h>
     #include <ESPmDNS.h>
     typedef WebServer WebServer_t;
 
@@ -15,17 +14,13 @@
 
     #include <ESP8266WiFi.h>
     #include <ESP8266WebServer.h>
-    #include <ESP8266HTTPClient.h>
     #include <ESP8266mDNS.h>
     typedef ESP8266WebServer WebServer_t;
 
 #endif
 
-#include <functional>
-
 #include "application-config.h"
 #include "logger.h"
-#include "formatter.h"
 
 class EthernetClient
 {
@@ -33,10 +28,9 @@ private:
     ApplicationConfig &config;
     Logger &logger;
     WebServer_t server;
-    DataFormatter fmt;
 
     // text for the time part of /status
-    std::function<String()> timeStatus;
+    String (*timeStatus)() = nullptr;
 
     // AP SSID/pass
     static constexpr const char *AP_SSID = "ClockSetup";
@@ -85,7 +79,8 @@ public:
     void loop();
 
     // provides the time lines for /status
-    void setTimeStatusProvider(std::function<String()> provider) { timeStatus = provider; }
+    // call before initialize()
+    void setTimeStatusProvider(String (*provider)()) { timeStatus = provider; }
 };
 
 #endif // WEB_CLIENT_H
