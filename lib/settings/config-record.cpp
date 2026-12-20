@@ -114,42 +114,6 @@ bool isValidPassword(const char *password)
     return n == 0 || n >= 8;
 }
 
-bool parseCoordinate(const char *text, float &out)
-{
-    const char *p = text;
-    while (*p == ' ')
-        p++;
-    if (*p == '+' || *p == '-')
-        p++;
-
-    double value = 0.0, scale = 1.0;
-    bool digits = false, dot = false;
-    for (; *p != '\0' && *p != ' '; p++)
-    {
-        if (*p >= '0' && *p <= '9')
-        {
-            digits = true;
-            if (dot)
-                value += (*p - '0') * (scale /= 10.0);
-            else if (value < 1000.0) // larger is out of range anyway
-                value = value * 10.0 + (*p - '0');
-        }
-        else if ((*p == '.' || *p == ',') && !dot)
-            dot = true;
-        else
-            return false;
-    }
-    while (*p == ' ')
-        p++;
-    if (!digits || *p != '\0')
-        return false;
-
-    while (*text == ' ')
-        text++;
-    out = (float)(*text == '-' ? -value : value);
-    return true;
-}
-
 bool parseNumber(const char *text, uint8_t max, uint8_t &out)
 {
     unsigned value = 0;
@@ -164,11 +128,6 @@ bool parseNumber(const char *text, uint8_t max, uint8_t &out)
         return false;
     out = (uint8_t)value;
     return true;
-}
-
-bool isValidLocation(float lat, float lon)
-{
-    return !isnan(lat) && !isnan(lon) && lat >= -90.0f && lat <= 90.0f && lon >= -180.0f && lon <= 180.0f;
 }
 
 bool isValidDrift(float ppm)
@@ -203,8 +162,6 @@ bool isValidTimeZone(const char *tz)
 
 const char *settingsError(const ApplicationConfigData &d)
 {
-    if (!isValidLocation(d.weatherLat, d.weatherLon))
-        return "Location: latitude -90 to 90, longitude -180 to 180, decimal degrees.";
     if (!isValidTimeZone(d.timeZone))
         return "Time zone: a POSIX TZ rule, for example CET-1CEST,M3.5.0,M10.5.0/3.";
     if (d.brightness > 15 || d.nightBrightness > 15)
@@ -230,11 +187,7 @@ static void sanitize(ApplicationConfigData &d)
     d.password[sizeof(d.password) - 1] = '\0';
     if (!isValidSsid(d.ssid))
         memset(d.ssid, 0, sizeof(d.ssid));
-    if (!isValidLocation(d.weatherLat, d.weatherLon))
-    {
-        d.weatherLat = 0.0f;
-        d.weatherLon = 0.0f;
-    }
+    memset(d.reserved2, 0, sizeof(d.reserved2));
     if (!isTerminated(d.timeZone, sizeof(d.timeZone)) || !isValidTimeZone(d.timeZone))
         memcpy(d.timeZone, defaults.timeZone, sizeof(d.timeZone));
     if (d.brightness > 15)
@@ -260,8 +213,6 @@ static void fromV1(const ConfigDataV1 &old, ApplicationConfigData &out)
     memcpy(out.password, old.password, sizeof(old.password));
     out.ssid[sizeof(old.ssid) - 1] = '\0';
     out.password[sizeof(old.password) - 1] = '\0';
-    out.weatherLat = old.weatherLat;
-    out.weatherLon = old.weatherLon;
 }
 
 // raw ConfigDataV1 at address 0, as the firmware before the record format wrote it

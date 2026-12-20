@@ -202,19 +202,13 @@ void WifiPortal::setupSTAHandlers()
     // time, settings and the log, as plain text
     server.on(PATH_STATUS, [this]()
               {
-        const ApplicationConfigData &ac = config.get();
         String out;
         out.reserve(Logger::HISTORY_BYTES + 512);
         out += timeStatus();
-        out += "Weather lat: ";
-        out += String(ac.weatherLat, 5);
-        out += "\nWeather lon: ";
-        out += String(ac.weatherLon, 5);
-        out += "\n\n--- LOG HISTORY ---\n";
+        out += "\n--- LOG HISTORY ---\n";
         out += logger.getHistory();
         server.send(200, "text/plain", out); });
 
-    // weather location
     server.on(PATH_CONFIGURE, [this]()
               { handleSettings(); });
 
@@ -257,13 +251,9 @@ static String numberInput(const char *name, uint8_t value, uint8_t max)
 const char *WifiPortal::readSettingsForm(ApplicationConfigData &d)
 {
     static const char *const viewArgs[VIEW_COUNT] = {"v0", "v1", "v2", "v3"};
-    for (const char *arg : {"lat", "lon", "tz", "b", "nb", "nf", "nt", "v0", "v1", "v2", "v3"})
+    for (const char *arg : {"tz", "b", "nb", "nf", "nt", "v0", "v1", "v2", "v3"})
         if (!server.hasArg(arg))
             return "Incomplete form.";
-
-    if (!parseCoordinate(server.arg("lat").c_str(), d.weatherLat) ||
-        !parseCoordinate(server.arg("lon").c_str(), d.weatherLon))
-        return "Location: decimal degrees, for example 50.45.";
 
     const String tz = server.arg("tz");
     if (tz.length() >= sizeof(d.timeZone))
@@ -337,8 +327,6 @@ void WifiPortal::handleSettings()
     body += " Humidity: " + numberInput("v2", d.viewSeconds[VIEW_HUMIDITY], 255);
     body += " Pressure: " + numberInput("v3", d.viewSeconds[VIEW_PRESSURE], 255);
 
-    body += "<h3>Location (weather)</h3>Latitude: <input name='lat' value='" + String(d.weatherLat, 5) + "'>";
-    body += " Longitude: <input name='lon' value='" + String(d.weatherLon, 5) + "'>";
 
     body += "<p><input type='submit' value='Save'></p></form><p><a href='";
     body += PATH_STATUS;

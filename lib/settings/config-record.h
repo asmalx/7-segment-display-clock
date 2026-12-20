@@ -23,8 +23,7 @@ struct ApplicationConfigData {
     char ssid[33];       // up to 32 bytes (Wi-Fi limit), UTF-8
     char password[64];
 
-    float weatherLat;
-    float weatherLon;
+    uint8_t reserved2[11]; // padding and an old weather location; not used
 
     // version 3
     char timeZone[48];   // POSIX TZ rule
@@ -46,7 +45,7 @@ struct StoredConfig {
     uint32_t checksum;
 };
 
-// default settings: no Wi-Fi, location 0/0, settings-defaults.h
+// default settings: no Wi-Fi, settings-defaults.h
 void configDefaults(ApplicationConfigData &out);
 
 // fills magic, version, size and checksum
@@ -64,17 +63,11 @@ Reads the EEPROM content (at least sizeof(StoredConfig) bytes).
 */
 ConfigLoadResult loadConfig(const uint8_t *eeprom, size_t length, ApplicationConfigData &out);
 
-// latitude -90..90, longitude -180..180, not NaN
-bool isValidLocation(float lat, float lon);
-
 // a network name: 1..32 bytes of valid UTF-8, no control characters
 bool isValidSsid(const char *ssid);
 
 // empty (open network) or 8..63 printable characters (WPA2)
 bool isValidPassword(const char *password);
-
-// strict decimal number such as "50.45" or "-3.7"; false for text, empty, NaN
-bool parseCoordinate(const char *text, float &out);
 
 // strict whole number 0..max, such as "12"; false for text, empty, signs
 bool parseNumber(const char *text, uint8_t max, uint8_t &out);
