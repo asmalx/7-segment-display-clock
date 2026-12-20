@@ -91,9 +91,9 @@ public:
     // Returns true if the time was restored.
     bool restore(const TimeSnapshot &snapshot);
 
-    // Call often (every loop). nowMs is millis().
+    // Call often (every loop).
     // Returns true if the clock was set from the time source.
-    bool loop(uint32_t nowMs);
+    bool loop();
 
     // Snapshot of the current time, to store in RTC memory.
     TimeSnapshot snapshot();
@@ -109,7 +109,7 @@ public:
     bool isTimeKnown() const { return currentState != State::Unknown; }
 
     bool hasSynced() const { return syncCount > 0; }
-    uint32_t secondsSinceSync(uint32_t nowMs) const;
+    uint32_t secondsSinceSync() const;
     uint32_t syncs() const { return syncCount; }
     uint32_t rejectedSamples() const { return rejectedCount; }
 
@@ -117,7 +117,7 @@ private:
     IEpochClock &clock;
     ITimeSource &source;
     State currentState = State::Unknown;
-    uint32_t lastSyncMs = 0;
+    int64_t lastSyncUs = 0;
     uint32_t syncCount = 0;
     uint32_t rejectedCount = 0;
 

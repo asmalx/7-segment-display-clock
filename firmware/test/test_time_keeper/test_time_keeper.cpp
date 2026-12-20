@@ -106,9 +106,9 @@ TEST_F(TimeKeeperTest, withoutTimeSourceTheClockIsNeverChanged)
     keeper.restore(makeTimeSnapshot(T_2025));
     clock.sets = 0;
 
-    // one day of loops every 50 ms with no network
-    for (uint32_t ms = 0; ms < 24u * 3600u * 1000u; ms += 1000) // a day of loop() calls
-        EXPECT_FALSE(keeper.loop(ms));
+    // a day of loop() calls, one per second, with no network
+    for (int i = 0; i < 86400; i++)
+        EXPECT_FALSE(keeper.loop());
 
     EXPECT_EQ(clock.sets, 0);
     EXPECT_EQ(clock.epoch, T_2025);
@@ -123,7 +123,7 @@ TEST_F(TimeKeeperTest, invalidSyncResultsAreRejected)
 
     source.pending = {0, -1, 86400, 1000000000, (time_t)-2208988800LL};
     for (int i = 0; i < 5; i++)
-        EXPECT_FALSE(keeper.loop(1000 * i));
+        EXPECT_FALSE(keeper.loop());
 
     EXPECT_EQ(clock.sets, 0);
     EXPECT_EQ(clock.epoch, T_2025);
@@ -141,8 +141,8 @@ TEST_F(TimeKeeperTest, validSyncSetsTheClockOnce)
 {
     source.pending = {T_2025};
 
-    EXPECT_TRUE(keeper.loop(5000));
-    EXPECT_FALSE(keeper.loop(5050)); // no new sync
+    EXPECT_TRUE(keeper.loop());
+    EXPECT_FALSE(keeper.loop()); // no new sync
 
     EXPECT_EQ(clock.epoch, T_2025);
     EXPECT_EQ(clock.sets, 1);
@@ -154,11 +154,11 @@ TEST_F(TimeKeeperTest, validSyncSetsTheClockOnce)
 TEST_F(TimeKeeperTest, laterSyncCorrectsDrift)
 {
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     clock.epoch += 3600 + 7; // one hour later, the clock is 7 s fast
 
     source.pending = {T_2025 + 3600};
-    EXPECT_TRUE(keeper.loop(3600 * 1000));
+    EXPECT_TRUE(keeper.loop());
     EXPECT_EQ(clock.epoch, T_2025 + 3600);
     EXPECT_EQ(keeper.syncs(), 2u);
 }
@@ -166,11 +166,11 @@ TEST_F(TimeKeeperTest, laterSyncCorrectsDrift)
 TEST_F(TimeKeeperTest, networkLossAfterSyncKeepsTheClock)
 {
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     clock.epoch = T_2025 + 600; // the clock runs on
 
-    for (uint32_t ms = 1000; ms < 3600u * 1000u; ms += 1000)
-        keeper.loop(ms);
+    for (int i = 0; i < 3600; i++)
+        keeper.loop();
 
     EXPECT_EQ(clock.epoch, T_2025 + 600);
     EXPECT_EQ(keeper.state(), TimeKeeper::State::Synced);
@@ -178,17 +178,14 @@ TEST_F(TimeKeeperTest, networkLossAfterSyncKeepsTheClock)
 
 TEST_F(TimeKeeperTest, secondsSinceSync)
 {
+    clock.running = 10LL * 1000000;
     source.pending = {T_2025};
-    keeper.loop(10000);
-    EXPECT_EQ(keeper.secondsSinceSync(10000), 0u);
-    EXPECT_EQ(keeper.secondsSinceSync(70000), 60u);
-}
-
-TEST_F(TimeKeeperTest, secondsSinceSyncAcrossMillisOverflow)
-{
-    source.pending = {T_2025};
-    keeper.loop(0xFFFFFFFFu - 4999); // 5 s before millis() wraps
-    EXPECT_EQ(keeper.secondsSinceSync(5000), 10u);
+    keeper.loop();
+    EXPECT_EQ(keeper.secondsSinceSync(), 0u);
+    clock.running += 60LL * 1000000;
+    EXPECT_EQ(keeper.secondsSinceSync(), 60u);
+    clock.running += 50LL * 86400 * 1000000; // longer than the millis() range (49.7 days)
+    EXPECT_EQ(keeper.secondsSinceSync(), 60u + 50u * 86400u);
 }
 
 /*
@@ -265,21 +262,21 @@ TEST_F(TimeKeeperTest, storedDriftCorrectsTheClockWithoutNetwork)
 {
     keeper.setStoredDrift(20.0f); // the clock gains 1 s every 50000 s
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     ASSERT_EQ(clock.epoch, T_2025);
 
     // the clock runs on by itself (fast): 50000 s counted
     clock.running = 50000LL * 1000000;
     clock.epoch = T_2025 + 50001;
-    keeper.loop(1000);
+    keeper.loop();
     EXPECT_EQ(clock.epoch, T_2025 + 50000);
 
     // again: each second of error is corrected once
-    keeper.loop(2000);
+    keeper.loop();
     EXPECT_EQ(clock.epoch, T_2025 + 50000);
     clock.running = 100000LL * 1000000;
     clock.epoch = T_2025 + 100001;
-    keeper.loop(3000);
+    keeper.loop();
     EXPECT_EQ(clock.epoch, T_2025 + 100000);
 }
 
@@ -287,10 +284,10 @@ TEST_F(TimeKeeperTest, slowClockIsSteppedForward)
 {
     keeper.setStoredDrift(-10.0f);
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     clock.running = 100000LL * 1000000; // 1 s lost
     clock.epoch = T_2025 + 99999;
-    keeper.loop(1000);
+    keeper.loop();
     EXPECT_EQ(clock.epoch, T_2025 + 100000);
 }
 
@@ -298,7 +295,7 @@ TEST_F(TimeKeeperTest, noCorrectionWhileTheTimeIsUnknown)
 {
     keeper.setStoredDrift(100.0f);
     clock.running = 100000LL * 1000000;
-    keeper.loop(0);
+    keeper.loop();
     EXPECT_EQ(clock.sets, 0);
     EXPECT_EQ(clock.steps, 0); // drift steps too
 }
@@ -307,13 +304,13 @@ TEST_F(TimeKeeperTest, ownEstimateReplacesTheStoredDrift)
 {
     keeper.setStoredDrift(50.0f);
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     EXPECT_DOUBLE_EQ(keeper.driftPpm(), 50.0);
 
     // 12 h later the clock counted 12 h + 0.432 s: +10 ppm
     clock.running = 12 * HOUR_US + 432000;
     source.pending = {T_2025 + 12 * 3600};
-    keeper.loop(1000);
+    keeper.loop();
     EXPECT_TRUE(keeper.driftEstimate().hasEstimate());
     EXPECT_NEAR(keeper.driftPpm(), 10.0, 0.001);
 }
@@ -322,12 +319,12 @@ TEST_F(TimeKeeperTest, syncFractionIsUsed)
 {
     source.micros = 500000;
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     // 12 h later, synced at a whole second: the clock counted 0.5 s less
     clock.running = 12 * HOUR_US - 500000;
     source.micros = 0;
     source.pending = {T_2025 + 12 * 3600};
-    keeper.loop(1000);
+    keeper.loop();
     EXPECT_NEAR(keeper.driftPpm(), 0.0, 0.001);
 }
 
@@ -335,7 +332,7 @@ TEST_F(TimeKeeperTest, syncPassesTheFractionToTheClock)
 {
     source.micros = 750000;
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     EXPECT_EQ(clock.micros, 750000u);
 }
 
@@ -343,10 +340,10 @@ TEST_F(TimeKeeperTest, driftStepsMoveTheClockWithoutSettingIt)
 {
     keeper.setStoredDrift(20.0f);
     source.pending = {T_2025};
-    keeper.loop(0);
+    keeper.loop();
     clock.running = 150000LL * 1000000; // 3 s of error: one step of 3 s
     clock.epoch = T_2025 + 150003;
-    keeper.loop(1000);
+    keeper.loop();
     EXPECT_EQ(clock.epoch, T_2025 + 150000);
     EXPECT_EQ(clock.sets, 1);  // only the sync
     EXPECT_EQ(clock.steps, 1); // the fraction of the second is kept
@@ -421,7 +418,7 @@ static double worstOfflineError(SimulatedClock &clock, TimeKeeper &keeper, int d
     for (int64_t minute = 0; minute < days * 24LL * 60; minute++)
     {
         clock.advanceTrueUs(60LL * 1000000);
-        keeper.loop(0);
+        keeper.loop();
         const double trueSeconds = (double)T_2025 + clock.trueUs / 1e6;
         worst = std::max(worst, fabs((double)clock.getEpoch() - trueSeconds));
     }
@@ -434,7 +431,7 @@ TEST(OfflineAccuracy, withoutCorrectionA20PpmClockIsOffByAboutAMinuteIn30Days)
     SimulatedNtp ntp(clock);
     TimeKeeper keeper(clock, ntp);
     ntp.due = true;
-    keeper.loop(0);
+    keeper.loop();
     // the baseline for this test: 20 ppm * 30 days = 51.8 s
     EXPECT_GT(worstOfflineError(clock, keeper, 30), 50.0);
 }
@@ -448,7 +445,7 @@ TEST(OfflineAccuracy, storedDriftKeepsTheTimeFor30Days)
         TimeKeeper keeper(clock, ntp);
         keeper.setStoredDrift((float)ppm); // measured before a restart
         ntp.due = true;
-        keeper.loop(0);
+        keeper.loop();
         // whole-second display: up to 1 s, plus up to 0.5 s before a step
         EXPECT_LT(worstOfflineError(clock, keeper, 30), 1.5 + 1e-3) << ppm << " ppm";
     }
@@ -463,16 +460,16 @@ TEST(OfflineAccuracy, measuredDriftKeepsTheTimeFor30Days)
     for (int hour = 0; hour <= 48; hour++)
     {
         ntp.due = true;
-        keeper.loop(0);
+        keeper.loop();
         clock.advanceTrueUs(3600LL * 1000000);
     }
     ntp.due = true;
-    keeper.loop(0);
+    keeper.loop();
     ASSERT_TRUE(keeper.driftEstimate().hasEstimate());
     // the simulated sync has no network delay, so the estimate is almost exact;
     // each 0.1 ppm left would add 0.26 s in 30 days
     EXPECT_NEAR(keeper.driftPpm(), 37.0, 0.05);
-    EXPECT_LT(worstOfflineError(clock, keeper, 30), 1.6);
+    EXPECT_LT(worstOfflineError(clock, keeper, 30), 1.5 + 1e-3);
 }
 
 /*

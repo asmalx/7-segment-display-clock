@@ -60,7 +60,7 @@ TEST(ViewCycle, onlyOneViewShownStaysOnIt)
 {
     const uint8_t d[] = {0, 0, 4, 0};
     ViewCycle v(d, 4);
-    v.tick(); // view 0 has 0 s: leave it at once
+    EXPECT_EQ(v.current(), 2); // views with 0 s are not shown, also at the start
     for (int s = 0; s < 20; s++)
     {
         v.tick();

@@ -10,7 +10,7 @@
 #include "fonts.h"
 
 /*
-Test font, height 9 (the smallest height is 8: see fonts.h).
+Test font, height 9 (the smallest height is 8: see bitmap-font.h).
 Symbols '!' (2 x 9) and '"' (3 x 9), encoded like the font generator does:
 column by column, LSB first, last byte padded.
 */

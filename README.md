@@ -77,7 +77,7 @@ Without `make`: `python3 -m venv .venv`, then `.venv/bin/pip install -r requirem
 **3. Check that everything works:**
 
 ```bash
-make test                  # 148 firmware tests on the PC + the font generator tests
+make test                  # firmware tests on the PC + the font generator tests
 make build                 # firmware for ESP8266 and ESP32 (the first build downloads the toolchains)
 ```
 
@@ -165,7 +165,7 @@ The firmware fonts are 33 pixels high, which is almost the full display height (
 ```mermaid
 flowchart LR
     A["putText() / setPixel()"] --> B["bitmapBuffer<br/>128 × 36 bytes"]
-    B -- "encodeBitmap()" --> C["rawBuffer<br/>192 bytes"]
+    B -- "flush() (in update())" --> C["rawBuffer<br/>192 bytes"]
     C -- "update()" --> D["SPI<br/>8 × 24 × 16 bit"]
     D --> E["24 × MAX7219"]
     E --> F["192 digits<br/>1536 segments"]
@@ -453,7 +453,7 @@ All pins are set in [`firmware/src/config/board-config.h`](firmware/src/config/b
 | I²C clock | Sensor `SCL` | GPIO5 | D1 |
 | Ground | H1 pins 8–10, sensor `GND` | GND | G |
 
-> The ESP8266 uses its fixed hardware SPI pins. The firmware ignores the CLK/MISO/MOSI values in the `Max7219Driver` constructor on this platform.
+> The ESP8266 has one SPI bus with fixed pins (SCK GPIO14, MOSI GPIO13). Only `PIN_DISPLAY_CS` in [`board-config.h`](firmware/src/config/board-config.h) can be changed.
 
 ### 6.2 ESP32 (uPesy WROOM) — `env:upesy_wroom`
 
@@ -775,8 +775,8 @@ stateDiagram-v2
 
 | Font | Use | Height | Characters | Size in flash |
 |---|---|---|---|---|
-| `font1` | Clock (`HH:MM`) | 33 px | `!` … `~` (94) | 8810 B + 190 B offsets |
-| `font2` | Sensor values | 33 px | `!` … `~` (94) | 6464 B + 190 B offsets |
+| `font1` | Clock (`HH:MM`) | 33 px | `!` … `~` (94) | 8887 B + 190 B offsets |
+| `font2` | Sensor values | 33 px | `!` … `~` (94) | 6548 B + 190 B offsets |
 
 **Font 1:**
 
@@ -944,17 +944,13 @@ cd firmware
 pio test -e native       # or in the repository root: make firmware-test
 ```
 
-**Coverage** (`make coverage` in the repository root runs all of the below, for both modules). `env:coverage` runs the same tests with `--coverage`. Make a report with [gcovr](https://gcovr.com/):
+**Coverage:**
 
 ```bash
-cd firmware
-pio test -e coverage
-mkdir -p coverage
-gcovr --root . --filter lib/ --exclude lib/fonts/ --exclude-throw-branches --exclude-unreachable-branches \
-      --html-details coverage/index.html --print-summary .pio/build/coverage
+make coverage            # in the repository root: both modules, HTML in firmware/coverage/ and font-generator/htmlcov/
 ```
 
-These are the flags that CI uses ([`ci.yml`](.github/workflows/ci.yml)). Only `lib/` is measured: `src/` needs the Arduino core and is not built for the PC. So keep logic in `lib/`, and keep `src/` to the hardware and the glue.
+`env:coverage` runs the same tests with `--coverage`, then [gcovr](https://gcovr.com/) makes the report. The flags and the thresholds are in the [`Makefile`](Makefile) (`firmware-coverage`), and CI runs the same target. Only `lib/` is measured: `src/` needs the Arduino core and is not built for the PC. So keep logic in `lib/`, and keep `src/` to the hardware and the glue.
 
 | Group | Checks |
 |---|---|
@@ -980,8 +976,8 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 
 | Job | Command |
 |---|---|
-| Unit tests and coverage | `pio test -e coverage` (in `firmware/`), then a `gcovr` report of `firmware/lib/`. The job fails below 95 % of lines or 90 % of branches. The HTML report is kept as the artifact `coverage-report`; the summary is on the run page. |
-| Font generator | `coverage run -m unittest discover -s tests -t .` in `font-generator/`: glyph size and placement, auto size, encoding (bit order, round trip), C++ file, display preview, command line. Fails below 95 % of lines (`.coveragerc`). |
+| Unit tests and coverage | `make firmware-coverage`: `pio test -e coverage` (in `firmware/`), then a `gcovr` report of `firmware/lib/`. The job fails below 95 % of lines or 90 % of branches. The HTML report is kept as the artifact `coverage-report`; the summary is on the run page. |
+| Font generator | `make fontgen-coverage`: glyph size and placement, auto size, encoding (bit order, round trip), C++ file, display preview, command line. Fails below 95 % of lines (`.coveragerc`). |
 | Firmware build, ESP8266 | `pio run -e esp8266mod` in `firmware/` (the `firmware.bin` is kept as an artifact) |
 | Firmware build, ESP32 | `pio run -e upesy_wroom` in `firmware/` (the `firmware.bin` is kept as an artifact) |
 

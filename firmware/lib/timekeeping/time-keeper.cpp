@@ -78,7 +78,7 @@ void TimeKeeper::correctDrift()
     }
 }
 
-bool TimeKeeper::loop(uint32_t nowMs)
+bool TimeKeeper::loop()
 {
     time_t t;
     uint32_t micros = 0;
@@ -100,7 +100,7 @@ bool TimeKeeper::loop(uint32_t nowMs)
     clock.setEpoch(t, micros);
     clockWasSet();
     currentState = State::Synced;
-    lastSyncMs = nowMs;
+    lastSyncUs = clock.runningUs();
     syncCount++;
     return true;
 }
@@ -110,8 +110,8 @@ TimeSnapshot TimeKeeper::snapshot()
     return makeTimeSnapshot(clock.getEpoch());
 }
 
-uint32_t TimeKeeper::secondsSinceSync(uint32_t nowMs) const
+uint32_t TimeKeeper::secondsSinceSync() const
 {
-    // unsigned subtraction is correct across the millis() overflow
-    return (nowMs - lastSyncMs) / 1000;
+    // the 64-bit running time: millis() would wrap after 49.7 days
+    return (uint32_t)((clock.runningUs() - lastSyncUs) / 1000000);
 }

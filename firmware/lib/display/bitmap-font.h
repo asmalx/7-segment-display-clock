@@ -29,7 +29,7 @@ padding). A symbol with 0 bytes is empty (width 0).
     };
 
 The symbols are the printable ASCII characters '!' .. lastChar. A space and
-characters without a symbol are drawn empty, SPACE_WIDTH_DIVISOR of the
+characters without a symbol are drawn empty, 1/SPACE_WIDTH_DIVISOR of the
 height wide.
 */
 class Font : public IFont {
