@@ -270,7 +270,7 @@ TEST(ConfigRecord, longerRecordFromANewerFirmwareKeepsKnownFields)
     StoredConfig rec = sealConfig(sample());
     std::vector<uint8_t> bytes(sizeof(rec) + 8, 0xAB);
     memcpy(bytes.data(), &rec, offsetof(StoredConfig, checksum));
-    const uint16_t version = 4, size = (uint16_t)bytes.size();
+    const uint16_t version = 99, size = (uint16_t)bytes.size();
     memcpy(bytes.data() + 4, &version, 2);
     memcpy(bytes.data() + 6, &size, 2);
     const uint32_t c = fnv(bytes.data(), size - 4);
@@ -281,6 +281,42 @@ TEST(ConfigRecord, longerRecordFromANewerFirmwareKeepsKnownFields)
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_STREQ(out.ssid, "HomeNet");
     EXPECT_STREQ(out.timeZone, sample().timeZone);
+}
+
+TEST(ConfigRecord, version3RecordGetsTheDriftDefault)
+{
+    // version 3: the current record without driftPpm (176 bytes)
+    ApplicationConfigData d = sample();
+    d.brightness = 7;
+    d.driftPpm = 12.5f;
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> bytes(176);
+    memcpy(bytes.data(), &rec, 172);
+    const uint16_t version = 3, size = 176;
+    memcpy(bytes.data() + 4, &version, 2);
+    memcpy(bytes.data() + 6, &size, 2);
+    const uint32_t c = fnv(bytes.data(), 172);
+    memcpy(bytes.data() + 172, &c, 4);
+
+    std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
+    EXPECT_EQ(out.brightness, 7);
+    EXPECT_STREQ(out.ssid, "HomeNet");
+    EXPECT_EQ(out.driftPpm, 0.0f); // not read from the 0xFF after the record
+}
+
+TEST(ConfigValidation, drift)
+{
+    EXPECT_TRUE(isValidDrift(0.0f));
+    EXPECT_TRUE(isValidDrift(-500.0f));
+    EXPECT_TRUE(isValidDrift(42.5f));
+    EXPECT_FALSE(isValidDrift(500.1f));
+    EXPECT_FALSE(isValidDrift(NAN));
+
+    ApplicationConfigData d = sample();
+    d.driftPpm = NAN;
+    EXPECT_NE(settingsError(d), nullptr);
 }
 
 TEST(ConfigRecord, recordSizeBeyondTheBufferIsRejected)

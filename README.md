@@ -633,8 +633,8 @@ The settings are one record with a header and a checksum at its end:
 | Offset | Size | Field | Since |
 |---|---|---|---|
 | 0 | 4 | Magic number `0xC10C5E77` | |
-| 4 | 2 | Format version (3) | |
-| 6 | 2 | Record size (176) | |
+| 4 | 2 | Format version (4) | |
+| 6 | 2 | Record size (180) | |
 | 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) | v2 |
 | 41 | 64 | Wi-Fi password | v2 |
 | 105 | 3 | (padding) | v2 |
@@ -646,7 +646,8 @@ The settings are one record with a header and a checksum at its end:
 | 166 | 1 | Night from hour (0–23) | v3 |
 | 167 | 1 | Night to hour (0–23) | v3 |
 | 168 | 4 | Seconds per view: clock, temperature, humidity, pressure | v3 |
-| 172 | 4 | Checksum (FNV-1a over all bytes before it) | |
+| 172 | 4 | Clock drift in ppm (`float`, measured, + = fast) | v4 |
+| 176 | 4 | Checksum (FNV-1a over all bytes before it) | |
 | — | 512 | Reserved EEPROM size | |
 
 New fields are only added at the end. A record from version 2 on is read by its size: an older, shorter record keeps its fields, and the new fields get their defaults ([`lib/settings/settings-defaults.h`](lib/settings/settings-defaults.h)). Then it is rewritten once in the current format.
@@ -654,7 +655,7 @@ New fields are only added at the end. A record from version 2 on is read by its 
 | EEPROM content at boot | Result |
 |---|---|
 | Valid record | Settings loaded. A field with an invalid value gets its default. |
-| Older format: version 2 record (120 bytes), version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, new fields get defaults, rewritten once in the new format |
+| Older format: version 2 or 3 record (120 or 176 bytes), version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, new fields get defaults, rewritten once in the new format |
 | Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
 
 Input checks in the web UI:
@@ -673,7 +674,7 @@ Input checks in the web UI:
 
 ### 7.9 Time keeping
 
-The clock has no RTC chip. It keeps the time with a 250 ms timer and corrects it from NTP.
+The clock has no RTC chip. It keeps the time with a 250 ms timer, corrects it from NTP, and corrects its own rate error (drift) also without network.
 
 ```mermaid
 stateDiagram-v2
@@ -688,7 +689,8 @@ stateDiagram-v2
 | Rule | Details |
 |---|---|
 | Only valid time changes the clock | NTP results must be between 2024-01-01 and 2099-12-31 (UTC). Other values are rejected and counted. |
-| No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets or changes it. |
+| No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets it; only the drift correction steps it. |
+| Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error adds up to 1 s: at 20 ppm, once every 14 h. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. `/status` shows it. |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
 | Wi-Fi lost at boot | The setup access point starts. The stored network is retried for 15 s every 2 min, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When the network connects, the clock restarts in station mode (the time is kept) and syncs. |
