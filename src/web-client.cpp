@@ -3,6 +3,27 @@
 // ================================
 // small helpers
 // ================================
+// text from users (network names) must not become HTML
+static String htmlEscape(const String &in)
+{
+    String out;
+    out.reserve(in.length() + 8);
+    for (size_t i = 0; i < in.length(); i++)
+    {
+        char c = in[i];
+        switch (c)
+        {
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '&': out += "&amp;"; break;
+        case '\'': out += "&#39;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
 bool EthernetClient::hasStoredWiFi() const
 {
     const ApplicationConfigData &d = config.get();
@@ -154,9 +175,21 @@ void EthernetClient::setupAPHandlers()
     // /setup (WiFi credentials)
     server.on(PATH_WIFI_SETUP, [this]()
               {
-        logger.info("AP: GET /setup");
+        logger.info("AP: /setup");
 
-        if (server.hasArg("s") && server.hasArg("p"))
+        String error;
+        // POST only: a password in the URL stays in the browser history
+        if (server.method() == HTTP_POST && server.hasArg("s") && server.hasArg("p"))
+        {
+            String ssid = server.arg("s");
+            String pass = server.arg("p");
+
+            if (!isValidSsid(ssid.c_str()))
+                error = "Network name: 1 to 31 characters.";
+            else if (!isValidPassword(pass.c_str()))
+                error = "Password: empty (open network) or 8 to 63 characters.";
+        }
+        if (server.method() == HTTP_POST && error.length() == 0 && server.hasArg("s") && server.hasArg("p"))
         {
             String ssid = server.arg("s");
             String pass = server.arg("p");
@@ -169,7 +202,7 @@ void EthernetClient::setupAPHandlers()
             html.reserve(256);
             html += "<html><body>";
             html += "<h2>Saved</h2>";
-            html += "SSID: " + ssid + "<br>";
+            html += "SSID: " + htmlEscape(ssid) + "<br>";
             html += "Restarting into STA mode...";
             html += "</body></html>";
 
@@ -186,11 +219,13 @@ void EthernetClient::setupAPHandlers()
         String html;
         html.reserve(512);
         html += "<html><body><h2>WiFi Setup</h2>";
+        if (error.length())
+            html += "<p style='color:red'>" + error + "</p>";
         html += "<form action='";
         html += PATH_WIFI_SETUP;
-        html += "' method='GET'>";
-        html += "SSID: <input name='s'><br>";
-        html += "Password: <input name='p' type='password'><br>";
+        html += "' method='POST'>";
+        html += "SSID: <input name='s' maxlength='31' required><br>";
+        html += "Password: <input name='p' type='password' maxlength='63'><br>";
         html += "<input type='submit' value='Save'>";
         html += "</form>";
         html += "</body></html>";
@@ -227,9 +262,9 @@ void EthernetClient::setupSTAHandlers()
 
         // logs
         out += "--- LOG HISTORY ---\n";
-        const String *hist = logger.getHistory();
+        const char *hist = logger.getHistory();
         if (hist)
-            out += *hist;
+            out += hist;
         else
             out += "<no history>";
 
@@ -238,16 +273,19 @@ void EthernetClient::setupSTAHandlers()
     // /configure: edit weather lat/lon
     server.on(PATH_CONFIGURE, [this]()
               {
-        logger.info("STA: GET /configure");
+        logger.info("STA: /configure");
 
+        String error;
+        float lat = 0.0f, lon = 0.0f;
         if (server.hasArg("lat") && server.hasArg("lon"))
         {
-            float lat = server.arg("lat").toFloat();
-            float lon = server.arg("lon").toFloat();
-
-            config.get().weatherLat = lat;
-            config.get().weatherLon = lon;
-            config.save();
+            if (!parseCoordinate(server.arg("lat").c_str(), lat) ||
+                !parseCoordinate(server.arg("lon").c_str(), lon) ||
+                !config.setWeather(lat, lon))
+                error = "Latitude: -90 to 90, longitude: -180 to 180, decimal degrees.";
+        }
+        if (server.hasArg("lat") && server.hasArg("lon") && error.length() == 0)
+        {
 
             logger.info((String("STA: updated weather lat=") +
                          String(lat) + " lon=" + String(lon)).c_str());
@@ -271,6 +309,8 @@ void EthernetClient::setupSTAHandlers()
         String html;
         html.reserve(512);
         html += "<html><body><h2>Clock Settings</h2>";
+        if (error.length())
+            html += "<p style='color:red'>" + error + "</p>";
         html += "<form action='";
         html += PATH_CONFIGURE;
         html += "' method='GET'>";

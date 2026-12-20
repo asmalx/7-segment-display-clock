@@ -491,8 +491,8 @@ flowchart TB
 | `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
 | `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS, NTP. |
-| `ApplicationConfig` | `application-config.*` | Stores Wi-Fi and location in EEPROM. |
-| `SimpleSerialLogger` | `logger.*` | Serial log with color, keeps the last 5 KB for the web UI. |
+| `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and location in EEPROM with checksum. Validates input. |
+| `SimpleSerialLogger` | `logger.*` | Serial log with color, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
 | `DataFormatter` | `formatter.h` | Formats time and weather strings. |
 
 ### 7.3 Display driver API
@@ -600,20 +600,40 @@ sequenceDiagram
 | Mode | Path | Method | Function |
 |---|---|---|---|
 | AP | `/` | GET | Link to the setup page. |
-| AP | `/setup` | GET | Wi-Fi form. With `?s=<ssid>&p=<password>`: saves and restarts. |
+| AP | `/setup` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
 | Station | `/` | GET | Redirects to `/status`. |
 | Station | `/status` | GET | Time, time source, last NTP sync, saved location and the log history (plain text). |
-| Station | `/configure` | GET | Location form. With `?lat=<value>&lon=<value>`: saves the values. |
+| Station | `/configure` | GET | Location form. With `?lat=<value>&lon=<value>`: checks and saves the values. |
 
 ### 7.8 Stored settings (EEPROM)
 
+The settings are one record with a header and a checksum:
+
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 32 | Wi-Fi SSID |
-| 32 | 64 | Wi-Fi password |
-| 96 | 4 | Weather latitude (`float`) |
-| 100 | 4 | Weather longitude (`float`) |
+| 0 | 4 | Magic number `0xC10C5E77` |
+| 4 | 2 | Format version (1) |
+| 6 | 2 | Record size |
+| 8 | 32 | Wi-Fi SSID |
+| 40 | 64 | Wi-Fi password |
+| 104 | 4 | Weather latitude (`float`) |
+| 108 | 4 | Weather longitude (`float`) |
+| 112 | 4 | Checksum (FNV-1a over bytes 0–111) |
 | — | 512 | Reserved EEPROM size |
+
+| EEPROM content at boot | Result |
+|---|---|
+| Valid record | Settings loaded |
+| Old format (firmware before the record header): SSID, password, location at offset 0 | Settings kept, rewritten once in the new format |
+| Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
+
+Input checks in the web UI:
+
+| Value | Accepted |
+|---|---|
+| SSID | 1–31 printable characters |
+| Password | Empty (open network) or 8–63 printable characters |
+| Latitude, longitude | Decimal degrees (`.` or `,`), −90…90 and −180…180 |
 
 > Latitude and longitude are stored, but the firmware does not use them yet (weather is planned).
 
@@ -820,6 +840,8 @@ pio test -e native
 | Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
+| Settings record | Blank and damaged EEPROM, any flipped bit, old format migration, SSID/password/coordinate checks. |
+| Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
 
 ### Continuous integration
 
@@ -852,7 +874,9 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── IClimateSensor.h         Sensor interface
 │   ├── web-client.*             Wi-Fi, web UI, NTP
 │   ├── application-config.*     EEPROM settings
-│   ├── logger.*                 Serial logger with history
+│   ├── config-record.*          Settings record, checksum, input checks (no Arduino dependency)
+│   ├── logger.*                 Serial logger
+│   ├── log-history.h            Log history buffer (no Arduino dependency)
 │   └── formatter.h              String formatting
 ├── test/test_display_driver/    GoogleTest unit tests (env:native)
 ├── .github/workflows/ci.yml     CI: unit tests and firmware builds
@@ -881,8 +905,6 @@ python3 docs/make_images.py .
 | Area | Issue |
 |---|---|
 | Fonts | `drawSymbol()` returns the wrong "fits" value and does not draw the last row and column. A space or non-ASCII character reads outside the font table. |
-| Config | A new (empty) EEPROM is read as a stored Wi-Fi network. |
-| Logger | A log line longer than 5 KB causes an endless loop. |
 | Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. |
 
 ### 12.2 Roadmap
