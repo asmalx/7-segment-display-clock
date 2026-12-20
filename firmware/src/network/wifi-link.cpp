@@ -3,12 +3,17 @@
 
 #include <vector>
 
-bool WifiLink::begin()
+bool WifiLink::begin(bool forceSetup)
 {
     // the networks are in our settings record; by default each WiFi.begin()
     // also writes them to flash, which would wear it while networks rotate
     WiFi.persistent(false);
-    station = connectAtStartup();
+    if (forceSetup)
+    {
+        logger.warn("Setup forced (quick power cycles)");
+        pauseMs = FORCED_SETUP_MS;
+    }
+    station = !forceSetup && connectAtStartup();
     if (!station)
         startAccessPoint();
     return station;
@@ -96,6 +101,8 @@ void WifiLink::startAccessPoint()
         WiFi.setAutoReconnect(false); // retries are timed in retryInAccessPoint()
         changedMs = millis();
         logger.info("AP: the stored networks are retried in turn: 15 s after each 2 min pause");
+        if (pauseMs != RETRY_PAUSE_MS)
+            logger.info("AP: the first retry is in 10 min");
     }
 }
 
@@ -120,8 +127,9 @@ void WifiLink::retryInAccessPoint()
         retryActive = false;
         changedMs = now;
     }
-    else if (!retryActive && !phoneOnAP && now - changedMs >= RETRY_PAUSE_MS)
+    else if (!retryActive && !phoneOnAP && now - changedMs >= pauseMs)
     {
+        pauseMs = RETRY_PAUSE_MS;
         startNetwork((current + 1) % wifiNetworkCount(config.get()));
         retryActive = true;
         changedMs = now;

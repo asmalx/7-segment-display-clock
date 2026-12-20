@@ -476,6 +476,7 @@ flowchart TB
     max --> spi[("SPI bus")]
     env --> i2c[("I²C bus")]
     net --> cfg
+    net --> log
     web --> cfg
     web --> log
     cfg --> eeprom[("EEPROM")]
@@ -591,10 +592,19 @@ sequenceDiagram
 1. Power on the clock. The display shows `WiFi`.
 2. If no network is stored, the clock starts the access point `ClockSetup`.
 3. Connect your phone to `ClockSetup`. The password is `11111111`.
-4. Open `http://192.168.4.1/`.
+4. The phone opens the setup page by itself (captive portal). If it does not, open `http://192.168.4.1/` (any other address also leads there).
 5. Enter the SSID and password of your network. Push **Save**.
 6. The clock restarts and connects to your network.
 7. Open `http://clock.local/` (or the IP address from the serial log).
+
+While the setup access point runs, the display shows `Setup` for 5 s of every 30 s.
+
+**Add a network when no known network is in range:** nothing to do: the clock starts `ClockSetup` by itself. Add the network there.
+
+**Add a network while a known network is in range** (two ways):
+- Open `http://clock.local/wifi` on the known network.
+- Or power the clock off and on **3 times** in a row, each time within 10 s of switching it on (or before it shows the time, while it is still connecting). The display shows `Setup` and the clock starts `ClockSetup` without connecting. The stored networks are tried again after 10 min, or after a restart.
+  The count is a small file in the flash file system (LittleFS), not in the settings: cutting the power while it is written cannot damage the settings.
 
 **More networks:** the clock stores up to 4 networks, for example home, office and a phone hotspot. Add or remove them on `http://clock.local/wifi`, or on the setup page of `ClockSetup`.
 
@@ -610,7 +620,7 @@ The time continues in all cases: see [7.9](#79-time-keeping).
 
 | Mode | Path | Method | Function |
 |---|---|---|---|
-| AP | `/` | GET, POST | Stored networks and a form. POST `s=<ssid>&p=<password>`: checks, saves and restarts. POST `remove=<ssid>`: removes a network. A change restarts the clock. |
+| AP | `/` | GET, POST | Stored networks and a form (any other path redirects here: captive portal; a DNS server answers every name with the clock's address). POST `s=<ssid>&p=<password>`: checks, saves and restarts. POST `remove=<ssid>`: removes a network. A change restarts the clock. |
 | Station | `/` | GET | Start page: time, sensor values, time source, drift, Wi-Fi signal, uptime, 24 h charts. Refreshes every 5 s. |
 | Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `history` has 64 samples, 22.5 min apart, oldest first). |
 | Station | `/status` | GET | Log history (plain text). |
@@ -679,7 +689,7 @@ stateDiagram-v2
 |---|---|
 | Only valid time changes the clock | NTP results must be between 2024-01-01 and 2099-12-31 (UTC). Other values are rejected and counted. |
 | No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets it; only the drift correction steps it. |
-| Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error adds up to 1 s: at 20 ppm, once every 14 h. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. `/status` shows it. |
+| Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error adds up to 1 s: at 20 ppm, once every 14 h. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. The start page shows it (`/api/status`: `driftPpm`, `driftHours`). |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
 | Wi-Fi lost at boot | The setup access point starts. The stored networks are retried in turn, 15 s each after a 2 min pause, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When one connects, the clock restarts in station mode (the time is kept) and syncs. |
@@ -881,6 +891,7 @@ These are the flags that CI uses ([`ci.yml`](.github/workflows/ci.yml)). Only `l
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
 | Settings record | Blank and damaged EEPROM, any flipped bit, shorter records from older versions, UTF-8 SSID up to 32 bytes, password and settings checks. |
+| Quick restarts | The third quick start forces setup; a normal start resets the count; a new chip counts from 1. |
 | Wi-Fi networks | Add, update, full list, remove and move up, damaged place dropped, connect order by signal (best of duplicates, stored order for equal signals, networks not found last). |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
 | AHT20 protocol | Value conversion, busy and missing sensor, CRC: every single-bit error. |

@@ -67,6 +67,15 @@ void WebUi::begin(bool stationMode)
         // no mDNS in AP mode, it tends to break AP HTTP
         server.on("/", [this]()
                   { handleWifi(); });
+
+        // Captive portal. A phone checks a known address after it joins a
+        // network (for example /generate_204, /hotspot-detect.html); the
+        // answer is not the expected one, so it shows the setup page.
+        dns.start(53, "*", WiFi.softAPIP());
+        server.onNotFound([this]()
+                          {
+            server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+            server.send(302, "text/plain", ""); });
     }
     server.begin();
 }
@@ -74,6 +83,8 @@ void WebUi::begin(bool stationMode)
 void WebUi::loop()
 {
     server.handleClient();
+    if (!station)
+        dns.processNextRequest();
 #if defined(ESP8266)
     // the ESP8266 mDNS responder only works when it is updated regularly
     if (station)
@@ -107,7 +118,11 @@ void WebUi::handleWifi()
         }
         else
         {
-            error = addWifiNetwork(candidate, server.arg("s").c_str(), server.arg("p").c_str());
+            // both fields: a missing password must not save an open network
+            if (!server.hasArg("s") || !server.hasArg("p"))
+                error = "Incomplete form.";
+            else
+                error = addWifiNetwork(candidate, server.arg("s").c_str(), server.arg("p").c_str());
             done = "Saved '" + server.arg("s") + "'";
         }
         if (!error)
@@ -199,7 +214,7 @@ const char *WebUi::readSettingsForm(ApplicationConfigData &d)
 
     for (size_t i = 0; i < sizeof(NUMBER_ARGS) / sizeof(NUMBER_ARGS[0]); i++)
         if (!parseNumber(server.arg(NUMBER_ARGS[i]).c_str(), 255, *numberField(d, i)))
-            return "Numbers: whole numbers only.";
+            return "Numbers: whole numbers from 0 to 255.";
     return nullptr;
 }
 

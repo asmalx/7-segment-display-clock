@@ -10,6 +10,8 @@ typedef WebServer WebServer_t;
 typedef ESP8266WebServer WebServer_t;
 #endif
 
+#include <DNSServer.h>
+
 #include "settings/application-config.h"
 #include "logger.h"
 
@@ -23,7 +25,8 @@ Station mode, http://clock.local:
   /wifi        stored networks: add, remove
   /status      log history (plain text)
 
-Setup access point:
+Setup access point (a captive portal: every name resolves to the clock,
+and every other path redirects to /, so phones open the page by themselves):
   /            stored networks: add (then restart), remove
 */
 class WebUi
@@ -43,6 +46,7 @@ private:
     Logger &logger;
     String (*statusJson)();
     WebServer_t server;
+    DNSServer dns;
     bool station = false;
 
     void handleWifi();

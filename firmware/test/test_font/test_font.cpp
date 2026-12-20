@@ -201,6 +201,13 @@ TEST(RealFonts, everyClockTimeFitsTheDisplay)
     EXPECT_LE(SegmentDisplayDriver::textWidth("--:--", &font1, 4), 128);
 }
 
+// main.cpp shows "Setup" with font 2 while the setup access point runs
+TEST(FontTables, setupHintFits)
+{
+    Font font2(fontBitmap2, fontOffsets2, FONT2_HEIGHT);
+    EXPECT_LE(SegmentDisplayDriver::textWidth("Setup", &font2, 3), 128);
+}
+
 int main(int argc, char **argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
