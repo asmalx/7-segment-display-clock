@@ -9,13 +9,10 @@ bool WifiLink::begin(bool forceSetup)
     // also writes them to flash, which would wear it while networks rotate
     WiFi.persistent(false);
     if (forceSetup)
-    {
         logger.warn("Setup forced (quick power cycles)");
-        pauseMs = FORCED_SETUP_MS;
-    }
     station = !forceSetup && connectAtStartup();
     if (!station)
-        startAccessPoint();
+        startAccessPoint(forceSetup);
     return station;
 }
 
@@ -32,6 +29,11 @@ void WifiLink::startNetwork(uint8_t network)
     const WifiNetwork &n = wifiNetwork(config.get(), network);
     current = network;
     WiFi.begin(n.ssid, n.password);
+}
+
+void WifiLink::startNextNetwork()
+{
+    startNetwork((current + 1) % wifiNetworkCount(config.get()));
 }
 
 // Blocks for up to CONNECT_TIMEOUT_MS.
@@ -80,7 +82,7 @@ bool WifiLink::connectAtStartup()
     return false;
 }
 
-void WifiLink::startAccessPoint()
+void WifiLink::startAccessPoint(bool forced)
 {
     WiFi.disconnect(true, true);
     delay(100);
@@ -98,10 +100,10 @@ void WifiLink::startAccessPoint()
 
     if (retry)
     {
-        WiFi.setAutoReconnect(false); // retries are timed in retryInAccessPoint()
-        changedMs = millis();
+        WiFi.setAutoReconnect(false); // retries are timed by the schedule
+        schedule.accessPointStarted(millis(), forced);
         logger.info("AP: the stored networks are retried in turn: 15 s after each 2 min pause");
-        if (pauseMs != RETRY_PAUSE_MS)
+        if (forced)
             logger.info("AP: the first retry is in 10 min");
     }
 }
@@ -118,47 +120,34 @@ void WifiLink::retryInAccessPoint()
         ESP.restart();
     }
 
-    const uint32_t now = millis();
-    const bool phoneOnAP = WiFi.softAPgetStationNum() > 0;
-
-    if (retryActive && (phoneOnAP || now - changedMs >= RETRY_WINDOW_MS))
+    switch (schedule.accessPoint(millis(), WiFi.softAPgetStationNum() > 0))
     {
+    case WifiAction::StopTrying:
         WiFi.disconnect(false); // station only, the AP keeps running
-        retryActive = false;
-        changedMs = now;
-    }
-    else if (!retryActive && !phoneOnAP && now - changedMs >= pauseMs)
-    {
-        pauseMs = RETRY_PAUSE_MS;
-        startNetwork((current + 1) % wifiNetworkCount(config.get()));
-        retryActive = true;
-        changedMs = now;
+        break;
+    case WifiAction::TryNext:
+        startNextNetwork();
+        break;
+    default:
+        break;
     }
 }
 
 void WifiLink::watchStation()
 {
-    const uint32_t now = millis();
-    if (WiFi.status() == WL_CONNECTED)
+    switch (schedule.station(millis(), WiFi.status() == WL_CONNECTED, wifiNetworkCount(config.get())))
     {
-        if (lostMs != 0)
-            logger.info(String("STA: connected to '") + WiFi.SSID() + "'");
-        lostMs = 0;
-        return;
-    }
-    if (lostMs == 0)
-    {
-        lostMs = now | 1; // 0 means connected
+    case WifiAction::Reconnected:
+        logger.info(String("STA: connected to '") + WiFi.SSID() + "'");
+        break;
+    case WifiAction::Lost:
         logger.warn("STA: connection lost");
-        return;
-    }
-
-    // with one network the system reconnects by itself
-    const size_t count = wifiNetworkCount(config.get());
-    if (count > 1 && now - lostMs >= LOST_BEFORE_SWITCH_MS && now - changedMs >= SWITCH_EVERY_MS)
-    {
-        startNetwork((current + 1) % count);
-        changedMs = now;
+        break;
+    case WifiAction::TryNext:
+        startNextNetwork();
         logger.info(String("STA: trying '") + wifiNetwork(config.get(), current).ssid + "'");
+        break;
+    default:
+        break;
     }
 }
