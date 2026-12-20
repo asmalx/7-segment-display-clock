@@ -1,6 +1,6 @@
 #include "settings/application-config.h"
 
-static_assert(sizeof(StoredConfig) <= 511, "settings record does not fit before the quick-restart byte");
+static_assert(sizeof(StoredConfig) <= 512, "settings record does not fit into EEPROM_SIZE");
 
 ApplicationConfig::ApplicationConfig()
 {
@@ -24,17 +24,6 @@ void ApplicationConfig::save()
 {
     StoredConfig record = sealConfig(data);
     EEPROM.put(EEPROM_ADDR, record);
-    EEPROM.commit();
-}
-
-uint8_t ApplicationConfig::quickRestarts() const
-{
-    return EEPROM.read(EEPROM_ADDR + EEPROM_SIZE - 1);
-}
-
-void ApplicationConfig::setQuickRestarts(uint8_t value)
-{
-    EEPROM.write(EEPROM_ADDR + EEPROM_SIZE - 1, value);
     EEPROM.commit();
 }
 

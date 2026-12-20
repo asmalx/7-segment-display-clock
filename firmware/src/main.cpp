@@ -10,6 +10,7 @@
 
 #include "logger.h"
 #include "settings/application-config.h"
+#include "settings/quick-restart-file.h"
 #include "network/wifi-link.h"
 #include "web/web-ui.h"
 #include "sensors/env-sensor.h"
@@ -68,8 +69,8 @@ void setup()
   config.initialize();
 
   bool forceSetup = false;
-  const uint8_t restarts = countQuickRestart(config.quickRestarts(), forceSetup);
-  config.setQuickRestarts(restarts);
+  const uint8_t restarts = countQuickRestart(readQuickRestarts(), forceSetup);
+  writeQuickRestarts(restarts);
   quickRestartPending = restarts != 0;
 
   displayDriver.begin();
@@ -121,7 +122,7 @@ void loop()
     // ran long enough: this start was not a quick one
     if (quickRestartPending && millis() >= QUICK_RESTART_MS)
     {
-      config.setQuickRestarts(0);
+      writeQuickRestarts(0);
       quickRestartPending = false;
     }
     views.tick();

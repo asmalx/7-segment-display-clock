@@ -10,7 +10,7 @@ bool WifiLink::begin(bool forceSetup)
     WiFi.persistent(false);
     if (forceSetup)
     {
-        logger.warn("Setup forced (quick power cycles): stored networks wait 10 min");
+        logger.warn("Setup forced (quick power cycles)");
         pauseMs = FORCED_SETUP_MS;
     }
     station = !forceSetup && connectAtStartup();
