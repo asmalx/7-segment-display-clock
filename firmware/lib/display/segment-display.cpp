@@ -148,3 +148,18 @@ void SegmentDisplayDriver::setPixel(uint8_t xPos, uint8_t yPos, bool set)
     return;
   bitmapBuffer[xPos + pixelsWidth * yPos] = set ? 1 : 0;
 }
+
+void SegmentDisplayDriver::copyTo(PackedBitmap &out) const
+{
+  static_assert(PackedBitmap::WIDTH == pixelsWidth && PackedBitmap::HEIGHT == pixelsHeight, "same size");
+  for (uint16_t y = 0; y < pixelsHeight; y++)
+    for (uint16_t x = 0; x < pixelsWidth; x++)
+      out.set(x, y, bitmapBuffer[x + pixelsWidth * y] != 0);
+}
+
+void SegmentDisplayDriver::copyFrom(const PackedBitmap &in)
+{
+  for (uint16_t y = 0; y < pixelsHeight; y++)
+    for (uint16_t x = 0; x < pixelsWidth; x++)
+      bitmapBuffer[x + pixelsWidth * y] = in.get(x, y) ? 1 : 0;
+}

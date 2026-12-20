@@ -267,6 +267,25 @@ TEST_F(SegmentDisplayDriverTest, clearEmptiesBuffersWithoutSpiTraffic)
     EXPECT_EQ(frame(), std::vector<int>(DIGITS_COUNT, 0));
 }
 
+TEST_F(SegmentDisplayDriverTest, bitmapCopyRoundTripsEveryPixel)
+{
+    SolidFont font(4, 6);
+    display->putText("AB", &font, 1, 2, 1);
+    display->setPixel(127, 35, true);
+    const std::vector<int> drawn = frame();
+
+    PackedBitmap copy;
+    display->copyTo(copy);
+    EXPECT_TRUE(copy.get(127, 35));
+    EXPECT_TRUE(copy.get(1, 2));
+    EXPECT_FALSE(copy.get(0, 0));
+
+    display->clear();
+    display->copyFrom(copy);
+    EXPECT_EQ(frame(), drawn);
+    EXPECT_TRUE(spi->bursts.empty()); // copying sends nothing
+}
+
 /*
 ===================================================================
                         Digit addressing
