@@ -30,6 +30,8 @@ void IRAM_ATTR HardwareClock::onTickISR() {
 #if defined(ESP32)
     portENTER_CRITICAL_ISR(&instance->mux);
 #endif
+    instance->ticks++;
+    instance->lastTickMicros = micros();
     if (++instance->flag250 >= 4) {
         instance->epoch++;
         instance->flag250 = 0;
@@ -55,6 +57,15 @@ time_t HardwareClock::getEpoch() {
     time_t copy = epoch;
     CLOCK_UNLOCK();
     return copy;
+}
+
+int64_t HardwareClock::runningUs() {
+    CLOCK_LOCK();
+    const uint32_t t = ticks;
+    const uint32_t since = micros() - lastTickMicros;
+    CLOCK_UNLOCK();
+    // the ticks give the rate; micros() only the position inside one tick
+    return (int64_t)t * 250000 + (since < 250000 ? since : 249999);
 }
 
 void HardwareClock::setEpoch(time_t utc) {

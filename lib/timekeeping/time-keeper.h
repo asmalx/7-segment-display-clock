@@ -3,12 +3,20 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "drift-estimator.h"
+
 /*
 Time keeping without hardware dependencies.
 
-The clock is changed only by a valid time from a time source (NTP) or by
-a valid snapshot after a software reset. When no source is available
-(no Wi-Fi), the clock keeps running and nothing changes it.
+The clock is changed only by a valid time from a time source (NTP), by
+a valid snapshot after a software reset, and by the drift correction.
+When no source is available (no Wi-Fi), the clock keeps running and only
+the drift correction changes it.
+
+Drift correction: each sync also measures how fast the clock runs
+(DriftEstimator). While the time is known, the clock is stepped by one
+second each time the measured error adds up to one second. Without an
+own estimate (after a restart), the stored rate is used.
 */
 
 // First and last accepted UTC time: 2024-01-01 00:00:00 .. 2099-12-31 23:59:59
@@ -27,6 +35,11 @@ class IEpochClock
 public:
     virtual time_t getEpoch() = 0;
     virtual void setEpoch(time_t utc) = 0;
+
+    // Time counted by the clock since it started, in microseconds. It is
+    // never set: setEpoch() does not change it.
+    virtual int64_t runningUs() = 0;
+
     virtual ~IEpochClock() {}
 };
 
@@ -34,8 +47,9 @@ public:
 class ITimeSource
 {
 public:
-    // Returns true once for each new synchronization, with the UTC time in `out`.
-    virtual bool takeSyncedTime(time_t &out) = 0;
+    // Returns true once for each new synchronization, with the UTC time:
+    // whole seconds in `out`, the fraction in `micros` (0..999999).
+    virtual bool takeSyncedTime(time_t &out, uint32_t &micros) = 0;
     virtual ~ITimeSource() {}
 };
 
@@ -79,6 +93,13 @@ public:
     // Snapshot of the current time, to store in RTC memory.
     TimeSnapshot snapshot();
 
+    // the stored rate from an earlier run, used until an own estimate exists
+    void setStoredDrift(float ppm) { storedPpm = ppm; }
+
+    // the rate the correction uses: + = the clock runs fast
+    double driftPpm() const { return drift.hasEstimate() ? drift.ppm() : storedPpm; }
+    const DriftEstimator &driftEstimate() const { return drift; }
+
     State state() const { return currentState; }
     bool isTimeKnown() const { return currentState != State::Unknown; }
 
@@ -94,4 +115,14 @@ private:
     uint32_t lastSyncMs = 0;
     uint32_t syncCount = 0;
     uint32_t rejectedCount = 0;
+
+    DriftEstimator drift;
+    double storedPpm = 0.0;
+
+    // seconds already corrected since the clock was last set
+    int64_t correctionStartUs = 0;
+    int32_t correctedSeconds = 0;
+
+    void clockWasSet();
+    void correctDrift();
 };

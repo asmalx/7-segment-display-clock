@@ -26,8 +26,6 @@ struct EnvSample {
 
 class EnvSensorAHT20BMP280 {
 private:
-    static const uint8_t SDA_PIN = 4;
-    static const uint8_t SCL_PIN = 5;
     static const uint32_t INIT_RETRY_MS = 30000;
 
     // Sensors

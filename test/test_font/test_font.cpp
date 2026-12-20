@@ -5,7 +5,8 @@
 #include <string>
 #include <vector>
 
-#include "driver.h"
+#include "segment-display.h"
+#include "bitmap-font.h"
 #include "fonts.h"
 
 /*

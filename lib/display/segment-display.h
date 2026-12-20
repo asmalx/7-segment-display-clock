@@ -1,10 +1,11 @@
-#ifndef SPI_DISPLAY_H
-#define SPI_DISPLAY_H
+#ifndef SEGMENT_DISPLAY_H
+#define SEGMENT_DISPLAY_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
 
+#include "display-geometry.h"
 #include "font.h"
 #include "imax7219driver.h"
 
@@ -15,32 +16,6 @@ Drawing (putText, setPixel, putDigit) only changes the buffers. update()
 encodes the bitmap into one segment byte per digit, in the order of the
 MAX7219 chain (see encodeDigitPos), and sends the frame.
 */
-
-// display 'blocks' structure
-#define BLOCKS_VERTICAL 2
-#define BLOCKS_HORIZONTAL 4
-
-// display-block config (block is one pcb unit)
-#define BLOCK_ROWS 3 // 7-seg digits vertically
-#define BLOCK_COLS 8 // 7-seg digits horizontally
-
-// pixels grid per one 7-seg digit
-#define PIXELS_ROWS 6 // vertical pixels per 7-seg digit
-#define PIXELS_COLS 4 // horizontal pixels per 7-seg digit
-
-#define DIGITS_COUNT (BLOCKS_HORIZONTAL * BLOCKS_VERTICAL * BLOCK_COLS * BLOCK_ROWS)
-
-#define CHIPS_COUNT (DIGITS_COUNT / 8) // max7219 chips count, = totalDigits / 8
-
-// MAX7219 registers
-#define MAX7219_REG_DIGIT0 0x01
-#define MAX7219_REG_DECODE_MODE 0x09
-#define MAX7219_REG_INTENSITY 0x0A
-#define MAX7219_REG_SCAN_LIMIT 0x0B
-#define MAX7219_REG_SHUTDOWN 0x0C
-#define MAX7219_REG_DISPLAY_TEST 0x0F
-
-#define MAX7219_MAX_INTENSITY 0x0F
 
 class SegmentDisplayDriver
 {
@@ -132,4 +107,4 @@ public:
     friend class SegmentDisplayDriverTest;
 };
 
-#endif // SPI_DISPLAY_H
+#endif // SEGMENT_DISPLAY_H

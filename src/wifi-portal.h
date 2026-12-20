@@ -1,5 +1,5 @@
-#ifndef WEB_CLIENT_H
-#define WEB_CLIENT_H
+#ifndef WIFI_PORTAL_H
+#define WIFI_PORTAL_H
 
 // ESP32
 #if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
@@ -22,7 +22,15 @@
 #include "application-config.h"
 #include "logger.h"
 
-class EthernetClient
+/*
+Wi-Fi and the web pages.
+
+- Station mode with the stored network: status and settings pages,
+  http://clock.local
+- Setup access point (AP_SSID) when no network is stored or it cannot be
+  reached: a form for the network name and password
+*/
+class WifiPortal
 {
 private:
     ApplicationConfig &config;
@@ -32,17 +40,14 @@ private:
     // text for the time part of /status
     String (*timeStatus)() = nullptr;
 
-    // AP SSID/pass
-    static constexpr const char *AP_SSID = "ClockSetup";
-    static constexpr const char *AP_PASSWORD = "11111111";
-
-    // STA hostname (mDNS)
-    static constexpr const char *STA_HOSTNAME = "clock";
+    // JSON for /api/status and the start page
+    String (*statusJson)() = nullptr;
 
     // Paths
     static constexpr const char *PATH_WIFI_SETUP = "/setup";    // AP mode WiFi form
     static constexpr const char *PATH_STATUS = "/status";       // STA
     static constexpr const char *PATH_CONFIGURE = "/configure"; // STA
+    static constexpr const char *PATH_API_STATUS = "/api/status"; // STA
 
     // --- helpers ---
     bool hasStoredWiFi() const;
@@ -64,10 +69,12 @@ private:
 
     void retryStoredNetwork();
     void setupAPHandlers();  // /, /setup
-    void setupSTAHandlers(); // /status, /configure, /
+    void setupSTAHandlers(); // /, /api/status, /status, /configure
+    void handleSettings();
+    const char *readSettingsForm(ApplicationConfigData &d);
 
 public:
-    EthernetClient(ApplicationConfig &cfg, Logger &log)
+    WifiPortal(ApplicationConfig &cfg, Logger &log)
         : config(cfg), logger(log), server(80) {}
 
     // initialize all networking logic:
@@ -81,6 +88,8 @@ public:
     // provides the time lines for /status
     // call before initialize()
     void setTimeStatusProvider(String (*provider)()) { timeStatus = provider; }
+    void setStatusJsonProvider(String (*provider)()) { statusJson = provider; }
+
 };
 
-#endif // WEB_CLIENT_H
+#endif // WIFI_PORTAL_H

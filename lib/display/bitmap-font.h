@@ -1,5 +1,5 @@
-#ifndef FONTS_H
-#define FONTS_H
+#ifndef BITMAP_FONT_H
+#define BITMAP_FONT_H
 
 #include "font.h"
 #include <stdint.h>
@@ -69,10 +69,4 @@ private:
     uint16_t symbolBytes(char c) const;
 };
 
-extern const uint8_t fontBitmap1[], fontBitmap2[];
-extern const uint16_t fontOffsets1[], fontOffsets2[];
-
-// sizes of the bitmaps, to check them against the offsets
-extern const uint16_t fontBitmap1Size, fontBitmap2Size;
-
-#endif // FONTS_H
+#endif // BITMAP_FONT_H

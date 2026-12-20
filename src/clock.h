@@ -24,6 +24,10 @@ private:
     volatile time_t epoch = 0;
     volatile uint8_t flag250 = 0;
 
+    // never set: the running time for the drift measurement
+    volatile uint32_t ticks = 0;          // 250 ms ticks since start
+    volatile uint32_t lastTickMicros = 0; // micros() at the last tick
+
 #if defined(ESP8266)
     Ticker ticker;
 #elif defined(ESP32)
@@ -48,4 +52,5 @@ public:
     // IEpochClock: UTC seconds
     time_t getEpoch() override;
     void setEpoch(time_t utc) override;
+    int64_t runningUs() override;
 };

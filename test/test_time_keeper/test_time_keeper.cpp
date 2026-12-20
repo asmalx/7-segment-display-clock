@@ -15,6 +15,7 @@ class FakeClock : public IEpochClock
 public:
     time_t epoch = 0;
     int sets = 0;
+    int64_t running = 0;
 
     time_t getEpoch() override { return epoch; }
     void setEpoch(time_t utc) override
@@ -22,6 +23,7 @@ public:
         epoch = utc;
         sets++;
     }
+    int64_t runningUs() override { return running; }
 };
 
 // Delivers queued synchronizations. An empty queue means "no network".
@@ -29,12 +31,14 @@ class FakeTimeSource : public ITimeSource
 {
 public:
     std::deque<time_t> pending;
+    uint32_t micros = 0; // fraction of every result
 
-    bool takeSyncedTime(time_t &out) override
+    bool takeSyncedTime(time_t &out, uint32_t &us) override
     {
         if (pending.empty())
             return false;
         out = pending.front();
+        us = micros;
         pending.pop_front();
         return true;
     }
@@ -174,6 +178,145 @@ TEST_F(TimeKeeperTest, secondsSinceSyncAcrossMillisOverflow)
     source.pending = {T_2025};
     keeper.loop(0xFFFFFFFFu - 4999); // 5 s before millis() wraps
     EXPECT_EQ(keeper.secondsSinceSync(5000), 10u);
+}
+
+/*
+===================================================================
+                        Drift
+===================================================================
+*/
+
+static const int64_t HOUR_US = 3600LL * 1000000;
+
+TEST(DriftEstimator, noEstimateBeforeTheMinimumBaseline)
+{
+    DriftEstimator d;
+    EXPECT_FALSE(d.addSync(0, 0));
+    EXPECT_FALSE(d.addSync(11 * HOUR_US, 11 * HOUR_US + 1000));
+    EXPECT_FALSE(d.hasEstimate());
+}
+
+TEST(DriftEstimator, measuresAFastAndASlowClock)
+{
+    DriftEstimator fast;
+    fast.addSync(0, 0);
+    // 20 ppm fast: 24 h true time, 24 h + 1.728 s counted
+    EXPECT_TRUE(fast.addSync(24 * HOUR_US, 24 * HOUR_US + 1728000));
+    EXPECT_NEAR(fast.ppm(), 20.0, 0.001);
+    EXPECT_NEAR(fast.baselineHours(), 24.0, 0.001);
+
+    DriftEstimator slow;
+    slow.addSync(1000, 5000);
+    EXPECT_TRUE(slow.addSync(1000 + 12 * HOUR_US, 5000 + 12 * HOUR_US - 432000)); // -10 ppm
+    EXPECT_NEAR(slow.ppm(), -10.0, 0.001);
+}
+
+TEST(DriftEstimator, networkDelayIsSmallAgainstTheBaseline)
+{
+    DriftEstimator d;
+    d.addSync(0, 0);
+    // a perfect clock, but the second sync arrived 50 ms late
+    d.addSync(12 * HOUR_US + 50000, 12 * HOUR_US);
+    EXPECT_LT(d.ppm(), 0.0);
+    EXPECT_GT(d.ppm(), -1.2); // 50 ms / 12 h = 1.16 ppm
+}
+
+TEST(DriftEstimator, implausibleRateRestartsTheBaseline)
+{
+    DriftEstimator d;
+    d.addSync(0, 0);
+    EXPECT_FALSE(d.addSync(12 * HOUR_US, 13 * HOUR_US)); // 83000 ppm
+    EXPECT_FALSE(d.hasEstimate());
+    // the baseline starts again at the last pair
+    EXPECT_TRUE(d.addSync(24 * HOUR_US, 25 * HOUR_US + 432000)); // +10 ppm from there
+    EXPECT_NEAR(d.ppm(), 10.0, 0.001);
+}
+
+TEST(DriftEstimator, timeGoingBackRestartsTheBaseline)
+{
+    DriftEstimator d;
+    d.addSync(100 * HOUR_US, 0);
+    EXPECT_FALSE(d.addSync(50 * HOUR_US, 13 * HOUR_US));
+    EXPECT_FALSE(d.hasEstimate());
+}
+
+TEST(DriftEstimator, longBaselineRestartsAndFollowsAChange)
+{
+    DriftEstimator d;
+    d.addSync(0, 0);
+    EXPECT_TRUE(d.addSync(72 * HOUR_US, 72 * HOUR_US + 2592000)); // +10 ppm, restart
+    // the next 12 h at +30 ppm
+    EXPECT_TRUE(d.addSync(84 * HOUR_US, 84 * HOUR_US + 2592000 + 1296000));
+    EXPECT_NEAR(d.ppm(), 30.0, 0.001);
+}
+
+TEST_F(TimeKeeperTest, storedDriftCorrectsTheClockWithoutNetwork)
+{
+    keeper.setStoredDrift(20.0f); // the clock gains 1 s every 50000 s
+    source.pending = {T_2025};
+    keeper.loop(0);
+    ASSERT_EQ(clock.epoch, T_2025);
+
+    // the clock runs on by itself (fast): 50000 s counted
+    clock.running = 50000LL * 1000000;
+    clock.epoch = T_2025 + 50001;
+    keeper.loop(1000);
+    EXPECT_EQ(clock.epoch, T_2025 + 50000);
+
+    // again: each second of error is corrected once
+    keeper.loop(2000);
+    EXPECT_EQ(clock.epoch, T_2025 + 50000);
+    clock.running = 100000LL * 1000000;
+    clock.epoch = T_2025 + 100001;
+    keeper.loop(3000);
+    EXPECT_EQ(clock.epoch, T_2025 + 100000);
+}
+
+TEST_F(TimeKeeperTest, slowClockIsSteppedForward)
+{
+    keeper.setStoredDrift(-10.0f);
+    source.pending = {T_2025};
+    keeper.loop(0);
+    clock.running = 100000LL * 1000000; // 1 s lost
+    clock.epoch = T_2025 + 99999;
+    keeper.loop(1000);
+    EXPECT_EQ(clock.epoch, T_2025 + 100000);
+}
+
+TEST_F(TimeKeeperTest, noCorrectionWhileTheTimeIsUnknown)
+{
+    keeper.setStoredDrift(100.0f);
+    clock.running = 100000LL * 1000000;
+    keeper.loop(0);
+    EXPECT_EQ(clock.sets, 0);
+}
+
+TEST_F(TimeKeeperTest, ownEstimateReplacesTheStoredDrift)
+{
+    keeper.setStoredDrift(50.0f);
+    source.pending = {T_2025};
+    keeper.loop(0);
+    EXPECT_DOUBLE_EQ(keeper.driftPpm(), 50.0);
+
+    // 12 h later the clock counted 12 h + 0.432 s: +10 ppm
+    clock.running = 12 * HOUR_US + 432000;
+    source.pending = {T_2025 + 12 * 3600};
+    keeper.loop(1000);
+    EXPECT_TRUE(keeper.driftEstimate().hasEstimate());
+    EXPECT_NEAR(keeper.driftPpm(), 10.0, 0.001);
+}
+
+TEST_F(TimeKeeperTest, syncFractionIsUsed)
+{
+    source.micros = 500000;
+    source.pending = {T_2025};
+    keeper.loop(0);
+    // 12 h later, synced at a whole second: the clock counted 0.5 s less
+    clock.running = 12 * HOUR_US - 500000;
+    source.micros = 0;
+    source.pending = {T_2025 + 12 * 3600};
+    keeper.loop(1000);
+    EXPECT_NEAR(keeper.driftPpm(), 0.0, 0.001);
 }
 
 /*

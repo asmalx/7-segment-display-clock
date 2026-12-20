@@ -5,18 +5,16 @@
 #include <Arduino.h>
 #include <SPI.h>
 
+// The MAX7219 chain on the SPI pins of board-config.h.
 class Max7219Driver : public IMax7219Driver {
 private:
-    const uint8_t mCS, mo, mi, clk;
     const SPISettings settings;
-    SPIClass *hspi;
+    SPIClass *spi;
 
 public:
-    Max7219Driver(const SPISettings spiSettings,
-                  uint8_t chipSelectPin,
-                  uint8_t sclkPin,
-                  uint8_t misoPin,
-                  uint8_t mosiPin);
+    // No hardware access here: global objects are constructed before the
+    // Arduino core is ready. connect() starts the bus.
+    explicit Max7219Driver(uint32_t clockHz);
 
     void connect() override;
     void beginData() override;

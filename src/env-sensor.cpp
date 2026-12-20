@@ -1,9 +1,10 @@
-#include "climateSensor.h"
+#include "env-sensor.h"
+#include "board-config.h"
 
 #include "aht20-protocol.h"
 
 void EnvSensorAHT20BMP280::initialize() {
-    Wire.begin(SDA_PIN, SCL_PIN);
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
     ahtReady = initAht();
     bmpReady = initBmp();

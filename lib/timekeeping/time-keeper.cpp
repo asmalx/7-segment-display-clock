@@ -50,23 +50,57 @@ bool TimeKeeper::restore(const TimeSnapshot &snapshot)
         return false;
 
     clock.setEpoch(t);
+    clockWasSet();
     currentState = State::Restored;
     return true;
+}
+
+void TimeKeeper::clockWasSet()
+{
+    correctionStartUs = clock.runningUs();
+    correctedSeconds = 0;
+}
+
+void TimeKeeper::correctDrift()
+{
+    // error since the clock was set: running time * rate, whole seconds
+    const double elapsedUs = (double)(clock.runningUs() - correctionStartUs);
+    const int32_t due = (int32_t)(elapsedUs * driftPpm() / 1e12);
+
+    // a fast clock (+ppm) is stepped back
+    while (correctedSeconds < due)
+    {
+        clock.setEpoch(clock.getEpoch() - 1);
+        correctedSeconds++;
+    }
+    while (correctedSeconds > due)
+    {
+        clock.setEpoch(clock.getEpoch() + 1);
+        correctedSeconds--;
+    }
 }
 
 bool TimeKeeper::loop(uint32_t nowMs)
 {
     time_t t;
-    if (!source.takeSyncedTime(t))
-        return false; // nothing new (for example no Wi-Fi): keep the clock as it is
+    uint32_t micros = 0;
+    if (!source.takeSyncedTime(t, micros))
+    {
+        // nothing new (for example no Wi-Fi): only the drift correction
+        if (currentState != State::Unknown)
+            correctDrift();
+        return false;
+    }
 
-    if (!isPlausibleTime((int64_t)t))
+    if (!isPlausibleTime((int64_t)t) || micros > 999999)
     {
         rejectedCount++;
         return false;
     }
 
+    drift.addSync((int64_t)t * 1000000 + micros, clock.runningUs());
     clock.setEpoch(t);
+    clockWasSet();
     currentState = State::Synced;
     lastSyncMs = nowMs;
     syncCount++;
