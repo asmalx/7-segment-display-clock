@@ -118,7 +118,6 @@ TEST(ConfigRecord, anyFlippedBitIsDetected)
     }
 }
 
-// settings saved by the firmware before the record format: struct at address 0
 TEST(ConfigRecord, tooShortBufferGivesDefaults)
 {
     StoredConfig rec = sealConfig(sample());
@@ -269,7 +268,16 @@ TEST(ConfigValidation, settingsError)
     d.brightness = 16;
     EXPECT_NE(settingsError(d), nullptr);
     d = sample();
+    d.nightBrightness = 16;
+    EXPECT_NE(settingsError(d), nullptr);
+    d = sample();
     d.nightFromHour = 24;
+    EXPECT_NE(settingsError(d), nullptr);
+    d = sample();
+    d.nightToHour = 24;
+    EXPECT_NE(settingsError(d), nullptr);
+    d = sample();
+    d.driftPpm = NAN;
     EXPECT_NE(settingsError(d), nullptr);
     d = sample();
     strcpy(d.timeZone, "");
@@ -297,6 +305,14 @@ TEST(ConfigValidation, timeZone)
     EXPECT_FALSE(isValidTimeZone("<+03-3"));         // unclosed quoted name
     EXPECT_FALSE(isValidTimeZone("CET>-1"));
     EXPECT_FALSE(isValidTimeZone("CET-1'"));
+    EXPECT_FALSE(isValidTimeZone("CET-1_"));         // not TZ syntax, after the name
+    EXPECT_FALSE(isValidTimeZone("CET-1["));
+    EXPECT_FALSE(isValidTimeZone("CET-1{"));
+    EXPECT_TRUE(isValidTimeZone("cet-1"));           // lower case names are allowed
+    EXPECT_FALSE(isValidTimeZone("~CET-1"));
+    EXPECT_FALSE(isValidTimeZone("[CET-1"));
+    EXPECT_FALSE(isValidTimeZone("{CET-1"));
+    EXPECT_FALSE(isValidTimeZone("A1"));             // too short: 3 characters at least
     EXPECT_FALSE(isValidTimeZone(std::string(47, 'A').append("1").c_str())); // too long
 }
 
@@ -319,6 +335,8 @@ TEST(ConfigValidation, parseNumber)
     EXPECT_FALSE(parseNumber("1 ", 15, v));
     EXPECT_FALSE(parseNumber("0001", 255, v));
     EXPECT_FALSE(parseNumber("256", 255, v));
+    EXPECT_FALSE(parseNumber("/", 255, v)); // the characters next to the digits
+    EXPECT_FALSE(parseNumber(":", 255, v));
     EXPECT_EQ(v, 99);
 }
 
@@ -346,6 +364,13 @@ TEST(ConfigValidation, ssid)
     EXPECT_FALSE(isValidSsid("\xD0" "A"));         // missing continuation
     EXPECT_FALSE(isValidSsid("\x94" "abc"));       // continuation without lead
     EXPECT_FALSE(isValidSsid("\xC0\x80"));      // overlong
+    EXPECT_FALSE(isValidSsid("\xC1\xBF"));      // overlong
+    EXPECT_FALSE(isValidSsid("\xF5\x80\x80\x80")); // beyond U+10FFFF
+    EXPECT_FALSE(isValidSsid("\xF8\x80\x80\x80\x80")); // no such lead byte
+    EXPECT_FALSE(isValidSsid("\xE2\x82"));      // cut 3-byte sequence
+    EXPECT_FALSE(isValidSsid("del\x7F"));        // DEL is a control character
+    EXPECT_TRUE(isValidSsid("\xE2\x82\xAC"));   // euro sign, 3 bytes
+    EXPECT_TRUE(isValidSsid("\xF4\x8F\xBF\xBF")); // U+10FFFF, the last code point
 }
 
 TEST(ConfigValidation, password)
@@ -356,6 +381,66 @@ TEST(ConfigValidation, password)
     EXPECT_FALSE(isValidPassword("1234567"));
     EXPECT_FALSE(isValidPassword(std::string(64, 'p').c_str()));
     EXPECT_FALSE(isValidPassword("tab\there1"));
+    EXPECT_FALSE(isValidPassword("delete\x7F" "1"));
+    EXPECT_FALSE(isValidPassword("caf\xC3\xA9" "1234")); // printable ASCII only
+    EXPECT_TRUE(isValidPassword(" ~ spaces~ "));
+}
+
+TEST(ConfigValidation, driftLimits)
+{
+    EXPECT_TRUE(isValidDrift(-500.0f));
+    EXPECT_TRUE(isValidDrift(500.0f));
+    EXPECT_FALSE(isValidDrift(-500.1f));
+    EXPECT_FALSE(isValidDrift(500.1f));
+    EXPECT_FALSE(isValidDrift(INFINITY));
+}
+
+// a sealed record with a changed header, to test the header checks
+static std::vector<uint8_t> recordWithHeader(uint32_t magic, uint16_t version, uint16_t size)
+{
+    std::vector<uint8_t> bytes(size, 0);
+    StoredConfig rec = sealConfig(sample());
+    memcpy(bytes.data(), &rec, size - 4 < sizeof(rec) - 4 ? size - 4 : sizeof(rec) - 4);
+    memcpy(bytes.data(), &magic, 4);
+    memcpy(bytes.data() + 4, &version, 2);
+    memcpy(bytes.data() + 6, &size, 2);
+    const uint32_t c = fnv(bytes.data(), size - 4);
+    memcpy(bytes.data() + size - 4, &c, 4);
+    return eepromWith(bytes.data(), bytes.size());
+}
+
+TEST(ConfigRecord, headerChecks)
+{
+    ApplicationConfigData out;
+    const uint32_t magic = sealConfig(sample()).magic;
+    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 472).data(), 512, out), ConfigLoadResult::Valid);
+    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 472).data(), 100, out), ConfigLoadResult::Defaults); // buffer too short
+    EXPECT_EQ(loadConfig(recordWithHeader(magic + 1, 5, 472).data(), 512, out), ConfigLoadResult::Defaults);
+    EXPECT_EQ(loadConfig(recordWithHeader(magic, 1, 472).data(), 512, out), ConfigLoadResult::Defaults);
+    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 116).data(), 512, out), ConfigLoadResult::Defaults); // too short
+    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 474).data(), 512, out), ConfigLoadResult::Defaults); // not 4-aligned
+    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 468).data(), 512, out), ConfigLoadResult::Migrated); // current version, other size
+    EXPECT_STREQ(out.wifi.ssid, "HomeNet");
+}
+
+TEST(ConfigRecord, badStoredValuesGetDefaults)
+{
+    ApplicationConfigData d = sample(), defaults;
+    configDefaults(defaults);
+    d.nightBrightness = 200;
+    d.nightToHour = 30;
+    d.driftPpm = 9999.0f;
+    strcpy(d.wifi.password, "short"); // a network with a bad password is dropped
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
+
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
+    EXPECT_EQ(out.nightBrightness, defaults.nightBrightness);
+    EXPECT_EQ(out.nightToHour, defaults.nightToHour);
+    EXPECT_EQ(out.driftPpm, 0.0f);
+    EXPECT_EQ(wifiNetworkCount(out), 0u);
+    EXPECT_EQ(settingsError(out), nullptr);
 }
 
 TEST(ConfigRecord, version4RecordKeepsItsNetworkAndHasNoMore)
@@ -472,6 +557,16 @@ TEST(WifiNetworks, removeMovesTheOthersUp)
     EXPECT_EQ(settingsError(d), nullptr);
 }
 
+TEST(WifiNetworks, find)
+{
+    ApplicationConfigData d = sample();
+    addWifiNetwork(d, "Office", "");
+    EXPECT_EQ(findWifiNetwork(d, "HomeNet"), 0);
+    EXPECT_EQ(findWifiNetwork(d, "Office"), 1);
+    EXPECT_EQ(findWifiNetwork(d, "office"), -1);
+    EXPECT_EQ(findWifiNetwork(d, ""), -1);
+}
+
 TEST(WifiNetworks, connectOrderIsStrongestFoundFirst)
 {
     ApplicationConfigData d = sample(); // HomeNet
@@ -482,10 +577,11 @@ TEST(WifiNetworks, connectOrderIsStrongestFoundFirst)
     const char *found[] = {"Neighbour", "Phone", "HomeNet", "Office", "HomeNet"};
     const int32_t rssi[] = {-30, -70, -80, -50, -60}; // HomeNet twice: -60 counts
     uint8_t order[WIFI_NETWORKS];
-    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 5, order), 3u);
+    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 5, order), 4u);
     EXPECT_EQ(order[0], 1); // Office -50
     EXPECT_EQ(order[1], 0); // HomeNet -60
-    EXPECT_EQ(order[2], 2); // Phone -70; Hidden was not found
+    EXPECT_EQ(order[2], 2); // Phone -70
+    EXPECT_EQ(order[3], 3); // Hidden: not found, tried last
 }
 
 TEST(WifiNetworks, connectOrderKeepsTheStoredOrderForEqualSignals)
@@ -507,7 +603,8 @@ TEST(WifiNetworks, connectOrderWithNothingFoundOrNothingStored)
     const char *found[] = {"HomeNet"};
     const int32_t rssi[] = {-40};
     uint8_t order[WIFI_NETWORKS];
-    EXPECT_EQ(wifiConnectOrder(d, found, rssi, 0, order), 0u);
+    ASSERT_EQ(wifiConnectOrder(d, found, rssi, 0, order), 1u); // still tried: may be hidden
+    EXPECT_EQ(order[0], 0);
     EXPECT_EQ(wifiConnectOrder(empty, found, rssi, 1, order), 0u);
 }
 

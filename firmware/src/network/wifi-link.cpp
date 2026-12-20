@@ -69,8 +69,6 @@ bool WifiLink::connectAtStartup()
 
     uint8_t order[WIFI_NETWORKS];
     const size_t count = wifiConnectOrder(config.get(), ssids.data(), rssi.data(), ssids.size(), order);
-    if (count == 0)
-        logger.warn("STA: no stored network found");
     for (size_t i = 0; i < count; i++)
         if (connect(order[i]))
             return true;
@@ -97,7 +95,7 @@ void WifiLink::startAccessPoint()
     {
         WiFi.setAutoReconnect(false); // retries are timed in retryInAccessPoint()
         changedMs = millis();
-        logger.info("AP: the stored networks are retried every 2 min");
+        logger.info("AP: the stored networks are retried in turn: 15 s after each 2 min pause");
     }
 }
 

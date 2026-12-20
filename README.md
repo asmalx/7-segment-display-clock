@@ -573,7 +573,7 @@ sequenceDiagram
     participant P as Phone / PC
     participant R as Home router
     C->>C: Read the stored networks (up to 4) from EEPROM
-    C->>C: Scan, try the stored networks found,<br/>strongest first (10 s each)
+    C->>C: Scan, try the stored networks found,<br/>strongest first, then the others (10 s each)
     alt No network stored, found or connected
         C->>C: Start access point "ClockSetup"<br/>(retry the stored networks in turn: 15 s every 2 min,<br/>not while a phone is connected)
         P->>C: Connect to "ClockSetup" (password 11111111)
@@ -600,8 +600,8 @@ sequenceDiagram
 
 | Situation | What the clock does |
 |---|---|
-| Startup | Scans, then tries the stored networks it found, strongest signal first. |
-| None found or connected | Starts `ClockSetup` and tries the stored networks in turn (hidden ones too), one every 2 min. When one connects, it restarts in station mode. |
+| Startup | Scans, then tries the stored networks it found, strongest signal first, then the others (a hidden network is not in a scan). 10 s each. |
+| None found or connected | Starts `ClockSetup` and tries the stored networks in turn (hidden ones too), 15 s each after a 2 min pause. When one connects, it restarts in station mode. |
 | Connection lost for 1 min | Tries the next stored network every 20 s until one connects. With one stored network, the system reconnects by itself. |
 
 The time continues in all cases: see [7.9](#79-time-keeping).
@@ -610,11 +610,11 @@ The time continues in all cases: see [7.9](#79-time-keeping).
 
 | Mode | Path | Method | Function |
 |---|---|---|---|
-| AP | `/` | GET, POST | Stored networks and a form. POST `s=<ssid>&p=<password>`: checks, saves and restarts. POST `remove=<index>`: removes a network. |
+| AP | `/` | GET, POST | Stored networks and a form. POST `s=<ssid>&p=<password>`: checks, saves and restarts. POST `remove=<ssid>`: removes a network. A change restarts the clock. |
 | Station | `/` | GET | Start page: time, sensor values, time source, drift, Wi-Fi signal, uptime, 24 h charts. Refreshes every 5 s. |
 | Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `history` has 64 samples, 22.5 min apart, oldest first). |
 | Station | `/status` | GET | Log history (plain text). |
-| Station | `/wifi` | GET, POST | Stored networks: the same as the AP page, but adding does not restart. |
+| Station | `/wifi` | GET, POST | Stored networks: the same as the AP page, but a change does not restart. |
 | Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations. POST checks all values and saves them; nothing is saved if one is invalid. |
 
 ### 7.8 Stored settings (EEPROM)
@@ -682,7 +682,7 @@ stateDiagram-v2
 | Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error adds up to 1 s: at 20 ppm, once every 14 h. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. `/status` shows it. |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
-| Wi-Fi lost at boot | The setup access point starts. The stored network is retried for 15 s every 2 min, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When the network connects, the clock restarts in station mode (the time is kept) and syncs. |
+| Wi-Fi lost at boot | The setup access point starts. The stored networks are retried in turn, 15 s each after a 2 min pause, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When one connects, the clock restarts in station mode (the time is kept) and syncs. |
 
 **Time zone.** Set it on the settings page (`http://clock.local/configure`). Choose from the list or type a POSIX TZ rule. It applies at once. The rule includes daylight saving time:
 
@@ -860,6 +860,18 @@ cd firmware
 pio test -e native
 ```
 
+**Coverage.** `env:coverage` runs the same tests with `--coverage`. Make a report with [gcovr](https://gcovr.com/):
+
+```bash
+cd firmware
+pio test -e coverage
+mkdir -p coverage
+gcovr --root . --filter lib/ --exclude lib/fonts/ --exclude-throw-branches --exclude-unreachable-branches \
+      --html-details coverage/index.html --print-summary .pio/build/coverage
+```
+
+These are the flags that CI uses ([`ci.yml`](.github/workflows/ci.yml)). Only `lib/` is measured: `src/` needs the Arduino core and is not built for the PC. So keep logic in `lib/`, and keep `src/` to the hardware and the glue.
+
 | Group | Checks |
 |---|---|
 | Configuration | Init registers and brightness go to all 24 chips, one burst per register. |
@@ -869,7 +881,7 @@ pio test -e native
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
 | Settings record | Blank and damaged EEPROM, any flipped bit, shorter records from older versions, UTF-8 SSID up to 32 bytes, password and settings checks. |
-| Wi-Fi networks | Add, update, full list, remove and move up, damaged place dropped, connect order by signal (best of duplicates, stored order for equal signals, hidden networks left out). |
+| Wi-Fi networks | Add, update, full list, remove and move up, damaged place dropped, connect order by signal (best of duplicates, stored order for equal signals, networks not found last). |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
 | AHT20 protocol | Value conversion, busy and missing sensor, CRC: every single-bit error. |
 | Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
@@ -882,7 +894,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 
 | Job | Command |
 |---|---|
-| Unit tests | `pio test -e native` (in `firmware/`) |
+| Unit tests and coverage | `pio test -e coverage` (in `firmware/`), then a `gcovr` report of `firmware/lib/`. The job fails below 95 % of lines or 90 % of branches. The HTML report is kept as the artifact `coverage-report`; the summary is on the run page. |
 | Font tools | `python -m unittest discover -s font2bitmap/tests` (glyph size, packing, encoding, C code format) |
 | Firmware build, ESP8266 | `pio run -e esp8266mod` in `firmware/` (the `firmware.bin` is kept as an artifact) |
 | Firmware build, ESP32 | `pio run -e upesy_wroom` in `firmware/` (the `firmware.bin` is kept as an artifact) |

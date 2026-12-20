@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   unit-tests:
-    name: Unit tests (native)
+    name: Unit tests (native, with coverage)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,9 +22,33 @@ jobs:
         with:
           path: ~/.platformio
           key: pio-native-${{ hashFiles('firmware/platformio.ini') }}
-      - run: pip install platformio==6.2.0
-      - run: pio test -e native
+      - run: pip install platformio==6.2.0 gcovr==8.3
+      # env:coverage is env:native with --coverage
+      - run: pio test -e coverage
         working-directory: firmware
+      # lib/ only: src/ needs the Arduino core and is not built for the PC
+      - name: Coverage report
+        working-directory: firmware
+        run: |
+          mkdir -p coverage
+          gcovr --root . --filter 'lib/' --exclude 'lib/fonts/' \
+                --exclude-throw-branches --exclude-unreachable-branches \
+                --txt coverage/summary.txt --html-details coverage/index.html \
+                --print-summary \
+                --fail-under-line 95 --fail-under-branch 90 \
+                .pio/build/coverage
+      # also when the threshold failed: then the summary shows where
+      - name: Coverage summary
+        if: always()
+        working-directory: firmware
+        run: |
+          [ -f coverage/summary.txt ] || exit 0
+          { echo '### Coverage of firmware/lib'; echo '```'; cat coverage/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: firmware/coverage/
 
   tools:
     name: Font tools (Python)

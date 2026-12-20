@@ -81,8 +81,10 @@ void WebUi::loop()
 #endif
 }
 
-// The stored networks. POST s=<ssid>&p=<password> adds one (setup AP: then
-// restarts to connect), POST remove=<index> removes one.
+// The stored networks. POST s=<ssid>&p=<password> adds one, POST
+// remove=<ssid> removes one (by name: a reloaded page removes nothing else).
+// On the setup AP a change restarts the clock, which then connects with the
+// new list.
 void WebUi::handleWifi()
 {
     String message;
@@ -94,13 +96,13 @@ void WebUi::handleWifi()
         String done;
         if (server.hasArg("remove"))
         {
-            uint8_t i = 0;
-            if (!parseNumber(server.arg("remove").c_str(), WIFI_NETWORKS - 1, i) || i >= wifiNetworkCount(candidate))
-                error = "No such network.";
+            const int i = findWifiNetwork(candidate, server.arg("remove").c_str());
+            if (i < 0)
+                error = "No such network (already removed?).";
             else
             {
-                done = String("Removed '") + wifiNetwork(candidate, i).ssid + "'";
-                removeWifiNetwork(candidate, i);
+                done = "Removed '" + server.arg("remove") + "'";
+                removeWifiNetwork(candidate, (size_t)i);
             }
         }
         else
@@ -116,7 +118,7 @@ void WebUi::handleWifi()
         else
         {
             logger.info("Wi-Fi: " + done);
-            if (!station && !server.hasArg("remove"))
+            if (!station)
             {
                 server.send(200, "text/html", page("<h2>Saved</h2>" + htmlEscape(done) + "<br>Restarting to connect..."));
                 delay(1000); // let the response go out
@@ -136,7 +138,7 @@ void WebUi::handleWifi()
     {
         body += "<tr><td>" + htmlEscape(wifiNetwork(d, i).ssid) + "</td><td>";
         body += wifiNetwork(d, i).password[0] ? "" : "(open)";
-        body += "</td><td><form method='POST'><button name='remove' value='" + String((unsigned)i) + "'>Remove</button></form></td></tr>";
+        body += "</td><td><form method='POST' accept-charset='utf-8'><button name='remove' value='" + htmlEscape(wifiNetwork(d, i).ssid) + "'>Remove</button></form></td></tr>";
     }
     body += "</table>";
     if (count == 0)

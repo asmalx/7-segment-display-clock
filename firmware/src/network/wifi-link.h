@@ -13,7 +13,7 @@
 The Wi-Fi connection, with up to WIFI_NETWORKS stored networks.
 
 - Startup: scan, then try the stored networks that were found, strongest
-  signal first.
+  signal first, then the others (hidden networks are not in a scan).
 - None connects (or none is stored): start the setup access point
   (AP_SSID). The stored networks are retried in turn in the background,
   hidden ones too; when one connects, the clock restarts in station mode.
@@ -25,7 +25,7 @@ class WifiLink
 public:
     WifiLink(ApplicationConfig &cfg, Logger &log) : config(cfg), logger(log) {}
 
-    // Connects (blocks for a scan and up to 10 s per network) or starts the
+    // Connects (blocks for a scan and up to 10 s per stored network) or starts the
     // setup access point. Returns true in station mode.
     bool begin();
 
