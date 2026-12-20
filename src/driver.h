@@ -38,6 +38,16 @@ uint8 buffer, which represents state of selected digit.
 
 #define CHIPS_COUNT (DIGITS_COUNT / 8) // max7219 chips count, = totalDigits / 8
 
+// MAX7219 registers
+#define MAX7219_REG_DIGIT0 0x01
+#define MAX7219_REG_DECODE_MODE 0x09
+#define MAX7219_REG_INTENSITY 0x0A
+#define MAX7219_REG_SCAN_LIMIT 0x0B
+#define MAX7219_REG_SHUTDOWN 0x0C
+#define MAX7219_REG_DISPLAY_TEST 0x0F
+
+#define MAX7219_MAX_INTENSITY 0x0F
+
 class SegmentDisplayDriver
 {
 private:
@@ -45,11 +55,21 @@ private:
     uint16_t pixelsWidth = digitsWidth * PIXELS_COLS;
     uint16_t pixelsHeight = BLOCKS_VERTICAL * BLOCK_ROWS * PIXELS_ROWS;
 
+    // what the application draws: one byte per virtual pixel
     uint8_t bitmapBuffer[BLOCKS_HORIZONTAL * BLOCKS_VERTICAL * BLOCK_COLS * BLOCK_ROWS * PIXELS_ROWS * PIXELS_COLS];
 
-    uint8_t rawBuffer[BLOCKS_HORIZONTAL * BLOCKS_VERTICAL * BLOCK_COLS * BLOCK_ROWS];
+    // raw segments set with putDigit(), ORed over the encoded bitmap
+    uint8_t digitOverlay[DIGITS_COUNT];
 
-    IMax7219Driver *driver;
+    // what the chips get: one segment byte per digit, in chain order
+    uint8_t rawBuffer[DIGITS_COUNT];
+
+    // rawBuffer must be rebuilt from bitmapBuffer and digitOverlay
+    bool dirty = false;
+
+    uint8_t brightness = 0;
+
+    IMax7219Driver *driver; // not owned
 
     /*
     Display is made from blocks (pcb units),
@@ -76,14 +96,6 @@ private:
         {0, 8, 128, 0}, // 4
         {0, 0, 0, 0}    // 5
     };
-    // adress --> value
-    const uint8_t initCommands[5][2] = {
-        {0x0F, 0x00}, // Disable test mode
-        {0x09, 0x00}, // Disable decode mode
-        {0x0A, 0x00}, // Set brightness to minimum
-        {0x0B, 0x07}, // Enable full display
-        {0x0C, 0x01}  // Turn on the display
-    };
 
     // Decode digit position in raw buffer based on row and column
     uint8_t encodeDigitPos(uint8_t row, uint8_t col);
@@ -94,21 +106,39 @@ private:
     */
     void encodeBitmap(uint8_t *inputBitmapFlat);
 
-public:
-    SegmentDisplayDriver(IMax7219Driver *max7219driver);
-    ~SegmentDisplayDriver();
+    // rebuild rawBuffer if the bitmap or the overlay changed
+    void flush();
 
+    // write one register with the same value to all chips
+    void sendToAllChips(uint8_t address, uint8_t value);
+
+public:
+    // Does not touch the hardware. Call begin() from setup().
+    explicit SegmentDisplayDriver(IMax7219Driver *max7219driver);
+
+    // Connects the bus, configures all chips and sends an empty frame.
+    void begin();
+
+    // Sends all control registers (test, decode, intensity, scan limit, shutdown).
     void configure();
-    void setBrightness(uint8_t brighntess);
+
+    // 0 (dimmest) .. 15 (brightest). The value is kept and sent with every frame.
+    void setBrightness(uint8_t level);
+    uint8_t getBrightness() { return brightness; }
 
     void clear();
+
+    // Sends one frame: all control registers, then the 8 digit registers.
+    // Rewriting the control registers every frame repairs chips whose
+    // registers were corrupted by noise on the chain.
     void update();
 
-    void putText(char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
+    void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
     void putDigit(uint8_t digitValue, uint8_t iPos, uint8_t jPos);
-    void setPixel(uint8_t xPos, uint8_t yPos,  bool set);
+    void setPixel(uint8_t xPos, uint8_t yPos, bool set);
 
     uint16_t displayPixelsWidth() { return pixelsWidth; }
+    uint16_t displayPixelsHeight() { return pixelsHeight; }
     uint8_t displayDigitsWidth() { return digitsWidth; }
 
     friend class SegmentDisplayDriverTest;

@@ -11,21 +11,13 @@ Max7219Driver::Max7219Driver(const SPISettings spiSettings,
       mi(misoPin),
       clk(sclkPin)
 {
-
+    // No hardware access here: global objects are constructed before the
+    // Arduino core and the SPI object are ready. connect() starts the bus.
 #if defined(ESP32)
-    // Use VSPI by default (works with custom pins)
-    hspi = new SPIClass(VSPI);
-    hspi->begin(clk, mi, mo, mCS);
-
+    hspi = new SPIClass(VSPI); // VSPI with custom pins (see connect())
 #elif defined(ESP8266)
-    // ESP8266 has one SPI bus; use global SPI instance
-    hspi = &SPI;
-    hspi->begin();  // pins are fixed: CLK=14, MISO=12, MOSI=13
-    // Custom pins on ESP8266 require software SPI (not recommended)
+    hspi = &SPI; // ESP8266 has one SPI bus: CLK=14, MISO=12, MOSI=13
 #endif
-
-    pinMode(mCS, OUTPUT);
-    digitalWrite(mCS, HIGH);
 }
 
 Max7219Driver::~Max7219Driver() {
