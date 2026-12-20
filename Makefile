@@ -4,11 +4,15 @@
 #
 # Tools come from the virtual environment that `make setup` makes. With
 # PlatformIO from VS Code instead: make PIO=~/.platformio/penv/bin/pio test
+# CI runs the coverage targets with the tools on its PATH, so the
+# thresholds below are the only copy.
 
 VENV ?= .venv
 BIN  := $(abspath $(VENV))/bin
 PY   ?= $(BIN)/python
 PIO  ?= $(BIN)/pio
+GCOVR    ?= $(BIN)/gcovr
+COVERAGE ?= $(BIN)/coverage
 ENV  ?= esp8266mod          # board for upload / monitor: esp8266mod or upesy_wroom
 FONT ?=                     # for make font: a TTF/OTF file
 ARGS ?=                     # for make font: more options, e.g. ARGS="--name 3 --preview p.png"
@@ -48,13 +52,13 @@ coverage: firmware-coverage fontgen-coverage
 
 firmware-coverage:
 	cd firmware && $(PIO) test -e coverage
-	cd firmware && mkdir -p coverage && $(BIN)/gcovr $(GCOVR_FLAGS) \
-		--html-details coverage/index.html --print-summary \
+	cd firmware && mkdir -p coverage && $(GCOVR) $(GCOVR_FLAGS) \
+		--txt coverage/summary.txt --html-details coverage/index.html --print-summary \
 		--fail-under-line 95 --fail-under-branch 90 .pio/build/coverage
 
 fontgen-coverage:
-	cd font-generator && $(BIN)/coverage run -m unittest discover -s tests -t .
-	cd font-generator && $(BIN)/coverage report && $(BIN)/coverage html
+	cd font-generator && $(COVERAGE) run -m unittest discover -s tests -t .
+	cd font-generator && $(COVERAGE) report && $(COVERAGE) html  # fail_under in .coveragerc
 
 build:
 	cd firmware && $(PIO) run -e esp8266mod -e upesy_wroom

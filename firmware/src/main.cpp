@@ -105,7 +105,7 @@ void loop()
   web.loop();
 
   // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
-  if (timeKeeper.loop(millis()))
+  if (timeKeeper.loop())
   {
     logger.info("NTP: time synced, " + hhmm(clk.getTime()));
     saveDrift();
@@ -287,7 +287,7 @@ String statusJson()
   }
   out += "\",\"lastSyncMin\":";
   if (timeKeeper.hasSynced())
-    out += timeKeeper.secondsSinceSync(millis()) / 60;
+    out += timeKeeper.secondsSinceSync() / 60;
   else
     out += "null";
   out += ",\"rejectedSyncs\":";
@@ -308,7 +308,10 @@ String statusJson()
   jsonNumber(out, sensor.getPressure());
 
   out += ",\"rssi\":";
-  out += WiFi.RSSI();
+  if (WiFi.status() == WL_CONNECTED)
+    out += WiFi.RSSI();
+  else
+    out += "null"; // not connected: the ESP8266 gives 31, which is no signal value
   out += ",\"uptime\":";
   out += (uint32_t)(clk.runningUs() / 1000000); // millis() wraps after 49.7 days
 

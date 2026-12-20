@@ -54,7 +54,7 @@ function load(){fetch('/api/status').then(function(r){return r.json()}).then(fun
  $('src').textContent=s.timeSource;
  $('sync').textContent=(s.lastSyncMin===null?'never':s.lastSyncMin+' min ago')+(s.rejectedSyncs?' ('+s.rejectedSyncs+' rejected)':'');
  $('drift').textContent=s.driftPpm.toFixed(1)+' ppm'+(s.driftHours===null?' (stored)':' (measured over '+s.driftHours.toFixed(1)+' h)');
- $('rssi').textContent=s.rssi+' dBm';$('up').textContent=dur(s.uptime);
+ $('rssi').textContent=v(s.rssi,0,' dBm');$('up').textContent=dur(s.uptime);
  chart('gt','Temperature',s.history.t,1,' °C','ct');chart('gh','Humidity',s.history.h,0,' %','ch');chart('gp','Pressure',s.history.p,0,' hPa','cp');
 }).catch(function(){$('time').textContent='offline'})}
 load();setInterval(load,5000);

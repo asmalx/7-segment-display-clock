@@ -23,20 +23,9 @@ jobs:
           path: ~/.platformio
           key: pio-native-${{ hashFiles('firmware/platformio.ini') }}
       - run: pip install -r requirements-dev.txt
-      # env:coverage is env:native with --coverage
-      - run: pio test -e coverage
-        working-directory: firmware
-      # lib/ only: src/ needs the Arduino core and is not built for the PC
-      - name: Coverage report
-        working-directory: firmware
-        run: |
-          mkdir -p coverage
-          gcovr --root . --filter 'lib/' --exclude 'lib/fonts/' \
-                --exclude-throw-branches --exclude-unreachable-branches \
-                --txt coverage/summary.txt --html-details coverage/index.html \
-                --print-summary \
-                --fail-under-line 95 --fail-under-branch 90 \
-                .pio/build/coverage
+      # tests with coverage and the thresholds of the Makefile (lib/ only:
+      # src/ needs the Arduino core and is not built for the PC)
+      - run: make firmware-coverage PIO=pio GCOVR=gcovr
       # also when the threshold failed: then the summary shows where
       - name: Coverage summary
         if: always()
@@ -53,20 +42,17 @@ jobs:
   tools:
     name: Font generator (Python, with coverage)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: font-generator
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r ../requirements-dev.txt
-      - run: coverage run -m unittest discover -s tests -t . -v
-      # fails below fail_under in .coveragerc
-      - run: coverage report
+      - run: pip install -r requirements-dev.txt
+      # fails below fail_under in font-generator/.coveragerc
+      - run: make fontgen-coverage PY=python COVERAGE=coverage
       - name: Coverage summary
         if: always()
+        working-directory: font-generator
         run: |
           { echo '### Coverage of font-generator'; echo '```'; coverage report || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 

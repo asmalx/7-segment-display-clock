@@ -11,8 +11,13 @@ applies at once.
 class ViewCycle
 {
 public:
+    // starts with the first view that is shown
     ViewCycle(const uint8_t *durationsSeconds, uint8_t views)
-        : durations(durationsSeconds), views(views) {}
+        : durations(durationsSeconds), views(views)
+    {
+        while (view + 1 < views && durations[view] == 0)
+            view++;
+    }
 
     uint8_t current() const { return view; }
 
