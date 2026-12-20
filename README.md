@@ -441,7 +441,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 | Feature | Details |
 |---|---|
 | Clock | Large `HH:MM` with font 1, centered. Wide times (such as `00:00`) use less spacing. Seconds bar on the bottom row. `--:--` while the time is unknown. |
-| Sensor views | Temperature, humidity and pressure with font 2. |
+| Sensor views | Temperature, humidity and pressure with font 2. Outdoor temperature from the internet when a location is set. |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
 | Web UI | Start page with live values and 24 h charts, JSON API, log page. Settings page: time zone, brightness, night dimming, view durations, location. |
@@ -542,6 +542,7 @@ The main loop runs every 50 ms.
 | 1 | `t` + temperature (°C), `t--` if unknown | font 2 | 10 s |
 | 2 | `h` + humidity (%), `h--%` if unknown | font 2 | 10 s |
 | 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | 5 s |
+| 4 | `o` + outdoor temperature (°C). Only shown with weather data of the last 2 h. | font 2 | 10 s |
 
 Change the durations on the settings page (`/configure`). A view with 0 seconds is not shown.
 
@@ -621,7 +622,7 @@ sequenceDiagram
 | AP | `/` | GET | Link to the setup page. |
 | AP | `/setup` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
 | Station | `/` | GET | Start page: time, sensor values, time source, drift, Wi-Fi signal, uptime, 24 h charts. Refreshes every 5 s. |
-| Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `history` has 64 samples, 22.5 min apart, oldest first). |
+| Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `outdoor` is `null` without weather data; `history` has 64 samples, 22.5 min apart, oldest first). |
 | Station | `/status` | GET | Time, time source, last NTP sync, drift, saved location and the log history (plain text). |
 | Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations, location. POST checks all values and saves them; nothing is saved if one is invalid. |
 | Station | `/update` | GET, POST | Firmware update (login `admin` / `UPDATE_PASSWORD`). |
@@ -634,8 +635,8 @@ The settings are one record with a header and a checksum at its end:
 | Offset | Size | Field | Since |
 |---|---|---|---|
 | 0 | 4 | Magic number `0xC10C5E77` | |
-| 4 | 2 | Format version (4) | |
-| 6 | 2 | Record size (180) | |
+| 4 | 2 | Format version (5) | |
+| 6 | 2 | Record size (184) | |
 | 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) | v2 |
 | 41 | 64 | Wi-Fi password | v2 |
 | 105 | 3 | (padding) | v2 |
@@ -648,7 +649,9 @@ The settings are one record with a header and a checksum at its end:
 | 167 | 1 | Night to hour (0–23) | v3 |
 | 168 | 4 | Seconds per view: clock, temperature, humidity, pressure | v3 |
 | 172 | 4 | Clock drift in ppm (`float`, measured, + = fast) | v4 |
-| 176 | 4 | Checksum (FNV-1a over all bytes before it) | |
+| 176 | 1 | Seconds of the outdoor view | v5 |
+| 177 | 3 | (reserved, zero) | v5 |
+| 180 | 4 | Checksum (FNV-1a over all bytes before it) | |
 | — | 512 | Reserved EEPROM size | |
 
 New fields are only added at the end. A record from version 2 on is read by its size: an older, shorter record keeps its fields, and the new fields get their defaults ([`lib/settings/settings-defaults.h`](lib/settings/settings-defaults.h)). Then it is rewritten once in the current format.
@@ -656,7 +659,7 @@ New fields are only added at the end. A record from version 2 on is read by its 
 | EEPROM content at boot | Result |
 |---|---|
 | Valid record | Settings loaded. A field with an invalid value gets its default. |
-| Older format: version 2 or 3 record (120 or 176 bytes), version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, new fields get defaults, rewritten once in the new format |
+| Older format: version 2, 3 or 4 record (120, 176 or 180 bytes), version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, new fields get defaults, rewritten once in the new format |
 | Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
 
 Input checks in the web UI:
@@ -671,7 +674,7 @@ Input checks in the web UI:
 | Night hours | 0–23; the same hour twice turns night brightness off |
 | View seconds | 0–255 (0 = view not shown); at least one view above 0 |
 
-> Latitude and longitude are stored, but the firmware does not use them yet (weather is planned).
+> With a location set, the clock gets the outdoor weather from [Open-Meteo](https://open-meteo.com/) every 15 minutes: the location (rounded to 4 decimals) goes to that service. 0 and 0 = no location, nothing is sent.
 
 ### 7.9 Time keeping
 
@@ -913,6 +916,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── rtc-store.*              Time snapshot in RTC memory
 │   ├── env-sensor.*             AHT20 + BMP280
 │   ├── wifi-portal.*            Wi-Fi, web pages, mDNS, firmware update
+│   ├── weather-client.*         Outdoor weather from Open-Meteo (HTTP)
 │   ├── dashboard-page.h         Start page (HTML + script, in flash)
 │   ├── application-config.*     Settings in EEPROM
 │   └── logger.h                 Serial log with history
@@ -921,6 +925,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── fonts/                   The two built-in fonts (written by font2bitmap/codegen.py)
 │   ├── timekeeping/             Time validation and sync rules
 │   ├── sensing/                 Sensor filter, AHT20 protocol, history buffer
+│   ├── weather/                 Open-Meteo response parser
 │   ├── settings/                Settings record, defaults, checksum, migration, input checks
 │   └── util/                    Log buffer, view rotation
 ├── test/                        GoogleTest unit tests (env:native)
@@ -956,7 +961,7 @@ python3 docs/make_images.py .
 ### 12.2 Roadmap
 
 - [ ] Port to Arduino-ESP32 3.x (new timer API).
-- [ ] Weather view (location is already stored).
+- [x] Outdoor weather view (Open-Meteo).
 - [x] 24 h sensor charts on the start page.
 - [x] Brightness control on the web page, with night dimming.
 - [x] Time zone setting in the web UI.
@@ -974,4 +979,5 @@ python3 docs/make_images.py .
 | Project (firmware, tools, hardware files, documentation) | See [`LICENSE`](LICENSE). |
 | Adafruit BMP280 library | BSD (downloaded by PlatformIO, not included) |
 | Arduino cores for ESP8266 / ESP32 | LGPL 2.1 (downloaded by PlatformIO, not included) |
+| Outdoor weather data | [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0. Free for non-commercial use; credited on the start page. |
 | Font files | Not included. Each font has its own license. Check it before you use a font or publish data generated from it. |

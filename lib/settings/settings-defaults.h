@@ -21,5 +21,5 @@ constexpr uint8_t DEFAULT_NIGHT_FROM_HOUR = 0;
 constexpr uint8_t DEFAULT_NIGHT_TO_HOUR = 0;
 
 // display views and how many seconds each one is shown (0 = not shown)
-enum View : uint8_t { VIEW_CLOCK, VIEW_TEMPERATURE, VIEW_HUMIDITY, VIEW_PRESSURE, VIEW_COUNT };
-constexpr uint8_t DEFAULT_VIEW_SECONDS[VIEW_COUNT] = {60, 10, 10, 5};
+enum View : uint8_t { VIEW_CLOCK, VIEW_TEMPERATURE, VIEW_HUMIDITY, VIEW_PRESSURE, VIEW_OUTDOOR, VIEW_COUNT };
+constexpr uint8_t DEFAULT_VIEW_SECONDS[VIEW_COUNT] = {60, 10, 10, 5, 10};

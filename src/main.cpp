@@ -12,6 +12,7 @@
 #include "application-config.h"
 #include "wifi-portal.h"
 #include "env-sensor.h"
+#include "weather-client.h"
 
 #include "clock.h"
 #include "ntp-time-source.h"
@@ -34,7 +35,11 @@ TimeKeeper timeKeeper(clk, ntp);
 
 EnvSensorAHT20BMP280 sensor;
 
-ViewCycle views(config.get().viewSeconds, VIEW_COUNT);
+WeatherClient weather(config, logger);
+
+// seconds per view, from the settings; the outdoor view only with data
+uint8_t viewSeconds[VIEW_COUNT];
+ViewCycle views(viewSeconds, VIEW_COUNT);
 
 uint8_t lastSecond = 0;
 uint8_t lastQuarter = 0;
@@ -43,6 +48,7 @@ void drawClock(const tm &t);
 void drawValue(const char *label, float value, bool decimals, const char *unit);
 void showUpdateProgress(size_t done, size_t total);
 void updateBrightness(const tm &t);
+void updateViewSeconds();
 void saveDrift();
 String timeStatus();
 String statusJson();
@@ -92,6 +98,7 @@ void setup()
 void loop()
 {
   portal.loop();
+  weather.loop();
 
   // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
   if (timeKeeper.loop(millis()))
@@ -107,6 +114,7 @@ void loop()
   {
     lastSecond = t.tm_sec;
     sensor.update();
+    updateViewSeconds();
     views.tick();
     updateBrightness(t);
 
@@ -136,6 +144,9 @@ void loop()
       break;
     case VIEW_PRESSURE:
       drawValue("p", sensor.getPressure(), false, "");
+      break;
+    case VIEW_OUTDOOR:
+      drawValue("o", weather.hasData() ? weather.temperature() : NAN, false, "");
       break;
     }
 
@@ -181,6 +192,14 @@ void saveDrift()
   c.driftPpm = (float)drift.ppm();
   if (!config.update(c))
     logger.info("Clock drift saved: " + String(drift.ppm(), 1) + " ppm");
+}
+
+void updateViewSeconds()
+{
+  for (uint8_t v = 0; v < VIEW_COUNT; v++)
+    viewSeconds[v] = viewSecondsOf(config.get(), (View)v);
+  if (!weather.hasData())
+    viewSeconds[VIEW_OUTDOOR] = 0;
 }
 
 // the night brightness in the night hours, if the time is known
@@ -338,6 +357,20 @@ String statusJson()
   jsonNumber(out, sensor.getHumidity(), 1);
   out += ",\"pressure\":";
   jsonNumber(out, sensor.getPressure(), 1);
+
+  out += ",\"outdoor\":";
+  if (weather.hasData())
+  {
+    out += "{\"temperature\":";
+    jsonNumber(out, weather.temperature(), 1);
+    out += ",\"code\":";
+    out += weather.code();
+    out += ",\"ageMin\":";
+    out += weather.ageMinutes();
+    out += '}';
+  }
+  else
+    out += "null";
 
   out += ",\"rssi\":";
   out += WiFi.RSSI();

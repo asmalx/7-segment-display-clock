@@ -306,6 +306,39 @@ TEST(ConfigRecord, version3RecordGetsTheDriftDefault)
     EXPECT_EQ(out.driftPpm, 0.0f); // not read from the 0xFF after the record
 }
 
+TEST(ConfigRecord, version4RecordGetsTheOutdoorViewDefault)
+{
+    ApplicationConfigData d = sample();
+    d.driftPpm = 12.5f;
+    setViewSeconds(d, VIEW_OUTDOOR, 99);
+    StoredConfig rec = sealConfig(d);
+    std::vector<uint8_t> bytes(180);
+    memcpy(bytes.data(), &rec, 176);
+    const uint16_t version = 4, size = 180;
+    memcpy(bytes.data() + 4, &version, 2);
+    memcpy(bytes.data() + 6, &size, 2);
+    const uint32_t c = fnv(bytes.data(), 176);
+    memcpy(bytes.data() + 176, &c, 4);
+
+    std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
+    EXPECT_FLOAT_EQ(out.driftPpm, 12.5f);
+    EXPECT_EQ(viewSecondsOf(out, VIEW_OUTDOOR), DEFAULT_VIEW_SECONDS[VIEW_OUTDOOR]);
+}
+
+TEST(ConfigRecord, viewSecondsAccessors)
+{
+    ApplicationConfigData d;
+    configDefaults(d);
+    for (uint8_t v = 0; v < VIEW_COUNT; v++)
+        EXPECT_EQ(viewSecondsOf(d, (View)v), DEFAULT_VIEW_SECONDS[v]);
+    setViewSeconds(d, VIEW_PRESSURE, 3);
+    setViewSeconds(d, VIEW_OUTDOOR, 4);
+    EXPECT_EQ(d.viewSeconds[VIEW_PRESSURE], 3);
+    EXPECT_EQ(d.outdoorSeconds, 4);
+}
+
 TEST(ConfigValidation, drift)
 {
     EXPECT_TRUE(isValidDrift(0.0f));
@@ -336,8 +369,10 @@ TEST(ConfigRecord, newFieldsRoundTrip)
     d.nightBrightness = 1;
     d.nightFromHour = 22;
     d.nightToHour = 7;
-    const uint8_t views[VIEW_COUNT] = {30, 0, 5, 0};
-    memcpy(d.viewSeconds, views, sizeof(views));
+    const uint8_t views[VIEW_COUNT] = {30, 0, 5, 0, 7};
+    for (uint8_t v = 0; v < VIEW_COUNT; v++)
+        setViewSeconds(d, (View)v, views[v]);
+    d.driftPpm = -3.5f;
 
     StoredConfig rec = sealConfig(d);
     std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
@@ -353,6 +388,7 @@ TEST(ConfigRecord, invalidNewFieldsGetDefaults)
     d.brightness = 16;
     d.nightToHour = 24;
     memset(d.viewSeconds, 0, sizeof(d.viewSeconds));
+    d.outdoorSeconds = 0; // all views off
 
     StoredConfig rec = sealConfig(d);
     std::vector<uint8_t> e = eepromWith(&rec, sizeof(rec));
@@ -364,6 +400,7 @@ TEST(ConfigRecord, invalidNewFieldsGetDefaults)
     EXPECT_EQ(out.brightness, defaults.brightness);
     EXPECT_EQ(out.nightToHour, defaults.nightToHour);
     EXPECT_EQ(memcmp(out.viewSeconds, defaults.viewSeconds, sizeof(out.viewSeconds)), 0);
+    EXPECT_EQ(out.outdoorSeconds, defaults.outdoorSeconds);
     EXPECT_EQ(settingsError(out), nullptr);
 }
 
@@ -389,9 +426,10 @@ TEST(ConfigValidation, settingsError)
     d.weatherLat = 91.0f;
     EXPECT_NE(settingsError(d), nullptr);
     d = sample();
-    memset(d.viewSeconds, 0, sizeof(d.viewSeconds));
+    for (uint8_t v = 0; v < VIEW_COUNT; v++)
+        setViewSeconds(d, (View)v, 0);
     EXPECT_NE(settingsError(d), nullptr);
-    d.viewSeconds[VIEW_PRESSURE] = 1;
+    setViewSeconds(d, VIEW_OUTDOOR, 1);
     EXPECT_EQ(settingsError(d), nullptr);
 }
 

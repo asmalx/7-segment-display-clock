@@ -265,8 +265,8 @@ static String numberInput(const char *name, uint8_t value, uint8_t max)
 // Reads the settings form into d. Returns an error message or nullptr.
 const char *WifiPortal::readSettingsForm(ApplicationConfigData &d)
 {
-    static const char *const viewArgs[VIEW_COUNT] = {"v0", "v1", "v2", "v3"};
-    for (const char *arg : {"lat", "lon", "tz", "b", "nb", "nf", "nt", "v0", "v1", "v2", "v3"})
+    static const char *const viewArgs[VIEW_COUNT] = {"v0", "v1", "v2", "v3", "v4"};
+    for (const char *arg : {"lat", "lon", "tz", "b", "nb", "nf", "nt", "v0", "v1", "v2", "v3", "v4"})
         if (!server.hasArg(arg))
             return "Incomplete form.";
 
@@ -287,8 +287,12 @@ const char *WifiPortal::readSettingsForm(ApplicationConfigData &d)
         !parseNumber(server.arg("nt").c_str(), 23, d.nightToHour))
         return "Night hours: 0 to 23.";
     for (uint8_t v = 0; v < VIEW_COUNT; v++)
-        if (!parseNumber(server.arg(viewArgs[v]).c_str(), 255, d.viewSeconds[v]))
+    {
+        uint8_t seconds;
+        if (!parseNumber(server.arg(viewArgs[v]).c_str(), 255, seconds))
             return "Views: 0 to 255 seconds.";
+        setViewSeconds(d, (View)v, seconds);
+    }
     return nullptr;
 }
 
@@ -341,13 +345,15 @@ void WifiPortal::handleSettings()
     body += "<br><small>The same hour twice: no night brightness.</small>";
 
     body += "<h3>Views (seconds, 0 = off)</h3>";
-    body += "Clock: " + numberInput("v0", d.viewSeconds[VIEW_CLOCK], 255);
-    body += " Temperature: " + numberInput("v1", d.viewSeconds[VIEW_TEMPERATURE], 255);
-    body += " Humidity: " + numberInput("v2", d.viewSeconds[VIEW_HUMIDITY], 255);
-    body += " Pressure: " + numberInput("v3", d.viewSeconds[VIEW_PRESSURE], 255);
+    body += "Clock: " + numberInput("v0", viewSecondsOf(d, VIEW_CLOCK), 255);
+    body += " Temperature: " + numberInput("v1", viewSecondsOf(d, VIEW_TEMPERATURE), 255);
+    body += " Humidity: " + numberInput("v2", viewSecondsOf(d, VIEW_HUMIDITY), 255);
+    body += " Pressure: " + numberInput("v3", viewSecondsOf(d, VIEW_PRESSURE), 255);
+    body += " Outside: " + numberInput("v4", viewSecondsOf(d, VIEW_OUTDOOR), 255);
 
-    body += "<h3>Location (weather)</h3>Latitude: <input name='lat' value='" + String(d.weatherLat, 5) + "'>";
+    body += "<h3>Location (outdoor weather)</h3>Latitude: <input name='lat' value='" + String(d.weatherLat, 5) + "'>";
     body += " Longitude: <input name='lon' value='" + String(d.weatherLon, 5) + "'>";
+    body += "<br><small>Decimal degrees, for example 50.45 and 30.52. 0 and 0: no weather. Data: Open-Meteo.</small>";
 
     body += "<p><input type='submit' value='Save'></p></form><p><a href='";
     body += PATH_STATUS;

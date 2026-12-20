@@ -4,13 +4,14 @@
 #include <string.h>
 
 static const uint32_t CONFIG_MAGIC = 0xC10C5E77;
-static const uint16_t CONFIG_VERSION = 4;
+static const uint16_t CONFIG_VERSION = 5;
 
 // layout documented in README 7.8; same on ESP8266, ESP32 and the PC
 static_assert(offsetof(StoredConfig, data) == 8, "record layout");
 static_assert(offsetof(ApplicationConfigData, timeZone) == 108, "version 2 fields end at 108");
 static_assert(offsetof(ApplicationConfigData, driftPpm) == 164, "version 3 fields end at 164");
-static_assert(sizeof(StoredConfig) == 180, "record layout");
+static_assert(offsetof(ApplicationConfigData, outdoorSeconds) == 168, "version 4 fields end at 168");
+static_assert(sizeof(StoredConfig) == 184, "record layout");
 static_assert(offsetof(StoredConfig, checksum) == sizeof(StoredConfig) - 4, "checksum is the last field");
 
 // the oldest record that is read by its size: version 2, 120 bytes
@@ -45,6 +46,19 @@ static uint32_t checksumOf(const void *record, size_t checksumOffset)
     return h;
 }
 
+uint8_t viewSecondsOf(const ApplicationConfigData &d, View v)
+{
+    return v == VIEW_OUTDOOR ? d.outdoorSeconds : d.viewSeconds[v];
+}
+
+void setViewSeconds(ApplicationConfigData &d, View v, uint8_t seconds)
+{
+    if (v == VIEW_OUTDOOR)
+        d.outdoorSeconds = seconds;
+    else
+        d.viewSeconds[v] = seconds;
+}
+
 void configDefaults(ApplicationConfigData &out)
 {
     memset(&out, 0, sizeof(out));
@@ -53,9 +67,11 @@ void configDefaults(ApplicationConfigData &out)
     out.nightBrightness = DEFAULT_NIGHT_BRIGHTNESS;
     out.nightFromHour = DEFAULT_NIGHT_FROM_HOUR;
     out.nightToHour = DEFAULT_NIGHT_TO_HOUR;
-    memcpy(out.viewSeconds, DEFAULT_VIEW_SECONDS, sizeof(out.viewSeconds));
+    for (uint8_t v = 0; v < VIEW_COUNT; v++)
+        setViewSeconds(out, (View)v, DEFAULT_VIEW_SECONDS[v]);
     out.driftPpm = 0.0f;
 }
+
 
 
 StoredConfig sealConfig(const ApplicationConfigData &data)
@@ -214,7 +230,7 @@ const char *settingsError(const ApplicationConfigData &d)
     if (!isValidDrift(d.driftPpm))
         return "Clock drift: -500 to 500 ppm.";
     for (uint8_t v = 0; v < VIEW_COUNT; v++)
-        if (d.viewSeconds[v] > 0)
+        if (viewSecondsOf(d, (View)v) > 0)
             return nullptr;
     return "Views: at least one view needs more than 0 seconds.";
 }
@@ -249,7 +265,11 @@ static void sanitize(ApplicationConfigData &d)
     if (!isValidDrift(d.driftPpm))
         d.driftPpm = defaults.driftPpm;
     if (settingsError(d) != nullptr) // only the views can still be wrong
+    {
         memcpy(d.viewSeconds, defaults.viewSeconds, sizeof(d.viewSeconds));
+        d.outdoorSeconds = defaults.outdoorSeconds;
+    }
+    memset(d.reserved5, 0, sizeof(d.reserved5));
 }
 
 // copies an older format into the current settings

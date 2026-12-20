@@ -32,11 +32,19 @@ struct ApplicationConfigData {
     uint8_t nightBrightness;
     uint8_t nightFromHour; // 0..23; from == to: no night dimming
     uint8_t nightToHour;
-    uint8_t viewSeconds[VIEW_COUNT]; // 0 = view not shown
+    uint8_t viewSeconds[4]; // clock .. pressure; 0 = view not shown
 
     // version 4
     float driftPpm;      // measured clock rate error, + = fast; -500..500
+
+    // version 5
+    uint8_t outdoorSeconds; // the outdoor weather view; 0 = not shown
+    uint8_t reserved5[3];   // zero
 };
+
+// seconds of view v (0 = not shown); the views are in two fields
+uint8_t viewSecondsOf(const ApplicationConfigData &d, View v);
+void setViewSeconds(ApplicationConfigData &d, View v, uint8_t seconds);
 
 struct StoredConfig {
     uint32_t magic;
