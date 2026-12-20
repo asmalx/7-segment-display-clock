@@ -124,6 +124,18 @@ void SegmentDisplayDriver::update()
   }
 }
 
+uint16_t SegmentDisplayDriver::textWidth(const char *str, IFont *font, uint8_t spacingPixels)
+{
+  uint16_t width = 0;
+  for (uint8_t idx = 0; str[idx] != '\0'; idx++)
+  {
+    if (idx > 0)
+      width += spacingPixels;
+    width += font->getSymbolWidth(str[idx]);
+  }
+  return width;
+}
+
 // puts a text, (xPos, yPos) - top left corner in pixels
 void SegmentDisplayDriver::putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels)
 {

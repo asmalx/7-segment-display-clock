@@ -133,7 +133,10 @@ public:
     // registers were corrupted by noise on the chain.
     void update();
 
-    void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
+    // width in pixels of str drawn with font and spacing (no spacing after the last symbol)
+  static uint16_t textWidth(const char *str, IFont *font, uint8_t spacingPixels);
+
+  void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
     void putDigit(uint8_t digitValue, uint8_t iPos, uint8_t jPos);
     void setPixel(uint8_t xPos, uint8_t yPos, bool set);
 

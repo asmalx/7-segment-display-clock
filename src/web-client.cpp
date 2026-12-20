@@ -3,6 +3,27 @@
 // ================================
 // small helpers
 // ================================
+// text from users (network names) must not become HTML
+static String htmlEscape(const String &in)
+{
+    String out;
+    out.reserve(in.length() + 8);
+    for (size_t i = 0; i < in.length(); i++)
+    {
+        char c = in[i];
+        switch (c)
+        {
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '&': out += "&amp;"; break;
+        case '\'': out += "&#39;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
 bool EthernetClient::hasStoredWiFi() const
 {
     const ApplicationConfigData &d = config.get();
@@ -56,6 +77,7 @@ void EthernetClient::startSTAHttp()
 
     setupSTAHandlers();
     server.begin();
+    staMode = true;
     logger.info("STA: HTTP server started");
 }
 
@@ -69,6 +91,7 @@ void EthernetClient::startAP()
     // With stored credentials, keep trying to connect as a station while
     // the setup AP runs. Time sync starts as soon as the network is back.
     const bool retrySTA = hasStoredWiFi();
+    apWithStaRetry = retrySTA;
     WiFi.mode(retrySTA ? WIFI_AP_STA : WIFI_AP);
     delay(50);
 
@@ -85,10 +108,10 @@ void EthernetClient::startAP()
 
     if (retrySTA)
     {
-        ApplicationConfigData &d = config.get();
-        WiFi.setAutoReconnect(true);
-        WiFi.begin(d.ssid, d.password);
-        logger.info("AP: station connection retries in the background");
+        WiFi.setAutoReconnect(false); // retries are timed in retryStoredNetwork()
+        staRetryActive = false;
+        staRetryChangedMs = millis();
+        logger.info("AP: the stored network is retried every 2 min");
     }
 
     // IMPORTANT: no mDNS in AP mode, it tends to break AP HTTP
@@ -129,6 +152,45 @@ void EthernetClient::initialize()
 void EthernetClient::loop()
 {
     server.handleClient();
+
+#if defined(ESP8266)
+    // the ESP8266 mDNS responder only works when it is updated regularly
+    if (staMode)
+        MDNS.update();
+#endif
+
+    if (apWithStaRetry)
+        retryStoredNetwork();
+}
+
+void EthernetClient::retryStoredNetwork()
+{
+    // The stored network is back: restart in station mode, so the setup AP
+    // closes and /status and /configure are served. The time survives the
+    // restart (RTC snapshot).
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        logger.info("AP: stored network connected, restarting in STA mode");
+        delay(200);
+        ESP.restart();
+    }
+
+    const uint32_t now = millis();
+    const bool phoneOnAP = WiFi.softAPgetStationNum() > 0;
+
+    if (staRetryActive && (phoneOnAP || now - staRetryChangedMs >= STA_RETRY_WINDOW_MS))
+    {
+        WiFi.disconnect(false); // station only, the AP keeps running
+        staRetryActive = false;
+        staRetryChangedMs = now;
+    }
+    else if (!staRetryActive && !phoneOnAP && now - staRetryChangedMs >= STA_RETRY_PAUSE_MS)
+    {
+        ApplicationConfigData &d = config.get();
+        WiFi.begin(d.ssid, d.password);
+        staRetryActive = true;
+        staRetryChangedMs = now;
+    }
 }
 
 // ================================
@@ -143,7 +205,7 @@ void EthernetClient::setupAPHandlers()
 
         String html;
         html.reserve(256);
-        html += "<html><body><h2>Clock WiFi Setup</h2>";
+        html += "<html><head><meta charset='utf-8'></head><body><h2>Clock WiFi Setup</h2>";
         html += "<p><a href='";
         html += PATH_WIFI_SETUP;
         html += "'>Open WiFi setup</a></p>";
@@ -154,9 +216,21 @@ void EthernetClient::setupAPHandlers()
     // /setup (WiFi credentials)
     server.on(PATH_WIFI_SETUP, [this]()
               {
-        logger.info("AP: GET /setup");
+        logger.info("AP: /setup");
 
-        if (server.hasArg("s") && server.hasArg("p"))
+        String error;
+        // POST only: a password in the URL stays in the browser history
+        if (server.method() == HTTP_POST && server.hasArg("s") && server.hasArg("p"))
+        {
+            String ssid = server.arg("s");
+            String pass = server.arg("p");
+
+            if (!isValidSsid(ssid.c_str()))
+                error = "Network name: 1 to 32 bytes (letters outside ASCII take 2-4 bytes), no control characters.";
+            else if (!isValidPassword(pass.c_str()))
+                error = "Password: empty (open network) or 8 to 63 characters.";
+        }
+        if (server.method() == HTTP_POST && error.length() == 0 && server.hasArg("s") && server.hasArg("p"))
         {
             String ssid = server.arg("s");
             String pass = server.arg("p");
@@ -167,9 +241,9 @@ void EthernetClient::setupAPHandlers()
 
             String html;
             html.reserve(256);
-            html += "<html><body>";
+            html += "<html><head><meta charset='utf-8'></head><body>";
             html += "<h2>Saved</h2>";
-            html += "SSID: " + ssid + "<br>";
+            html += "SSID: " + htmlEscape(ssid) + "<br>";
             html += "Restarting into STA mode...";
             html += "</body></html>";
 
@@ -185,12 +259,14 @@ void EthernetClient::setupAPHandlers()
         // Show WiFi form
         String html;
         html.reserve(512);
-        html += "<html><body><h2>WiFi Setup</h2>";
+        html += "<html><head><meta charset='utf-8'></head><body><h2>WiFi Setup</h2>";
+        if (error.length())
+            html += "<p style='color:red'>" + error + "</p>";
         html += "<form action='";
         html += PATH_WIFI_SETUP;
-        html += "' method='GET'>";
-        html += "SSID: <input name='s'><br>";
-        html += "Password: <input name='p' type='password'><br>";
+        html += "' method='POST' accept-charset='utf-8'>";
+        html += "SSID: <input name='s' maxlength='32' required><br>";
+        html += "Password: <input name='p' type='password' maxlength='63'><br>";
         html += "<input type='submit' value='Save'>";
         html += "</form>";
         html += "</body></html>";
@@ -209,7 +285,7 @@ void EthernetClient::setupSTAHandlers()
         logger.info("STA: GET /status");
 
         String out;
-        out.reserve(3000);
+        out.reserve(logger.historySize() + 512);
 
         // time (from the running clock, no network access here)
         if (timeStatus)
@@ -220,16 +296,16 @@ void EthernetClient::setupSTAHandlers()
         // weather lat/lon
         ApplicationConfigData &ac = config.get();
         out += "Weather lat: ";
-        out += String(ac.weatherLat);
+        out += String(ac.weatherLat, 5);
         out += "\nWeather lon: ";
-        out += String(ac.weatherLon);
+        out += String(ac.weatherLon, 5);
         out += "\n\n";
 
         // logs
         out += "--- LOG HISTORY ---\n";
-        const String *hist = logger.getHistory();
+        const char *hist = logger.getHistory();
         if (hist)
-            out += *hist;
+            out += hist;
         else
             out += "<no history>";
 
@@ -238,25 +314,28 @@ void EthernetClient::setupSTAHandlers()
     // /configure: edit weather lat/lon
     server.on(PATH_CONFIGURE, [this]()
               {
-        logger.info("STA: GET /configure");
+        logger.info("STA: /configure");
 
+        String error;
+        float lat = 0.0f, lon = 0.0f;
         if (server.hasArg("lat") && server.hasArg("lon"))
         {
-            float lat = server.arg("lat").toFloat();
-            float lon = server.arg("lon").toFloat();
-
-            config.get().weatherLat = lat;
-            config.get().weatherLon = lon;
-            config.save();
+            if (!parseCoordinate(server.arg("lat").c_str(), lat) ||
+                !parseCoordinate(server.arg("lon").c_str(), lon) ||
+                !config.setWeather(lat, lon))
+                error = "Latitude: -90 to 90, longitude: -180 to 180, decimal degrees.";
+        }
+        if (server.hasArg("lat") && server.hasArg("lon") && error.length() == 0)
+        {
 
             logger.info((String("STA: updated weather lat=") +
-                         String(lat) + " lon=" + String(lon)).c_str());
+                         String(lat, 5) + " lon=" + String(lon, 5)).c_str());
 
             String html;
             html.reserve(256);
-            html += "<html><body><h2>Saved</h2>";
-            html += "Lat=" + String(lat) + "<br>";
-            html += "Lon=" + String(lon) + "<br>";
+            html += "<html><head><meta charset='utf-8'></head><body><h2>Saved</h2>";
+            html += "Lat=" + String(lat, 5) + "<br>";
+            html += "Lon=" + String(lon, 5) + "<br>";
             html += "<a href='";
             html += PATH_CONFIGURE;
             html += "'>Back</a>";
@@ -270,12 +349,14 @@ void EthernetClient::setupSTAHandlers()
 
         String html;
         html.reserve(512);
-        html += "<html><body><h2>Clock Settings</h2>";
+        html += "<html><head><meta charset='utf-8'></head><body><h2>Clock Settings</h2>";
+        if (error.length())
+            html += "<p style='color:red'>" + error + "</p>";
         html += "<form action='";
         html += PATH_CONFIGURE;
         html += "' method='GET'>";
-        html += "Weather lat: <input name='lat' value='" + String(ac.weatherLat) + "'><br>";
-        html += "Weather lon: <input name='lon' value='" + String(ac.weatherLon) + "'><br>";
+        html += "Weather lat: <input name='lat' value='" + String(ac.weatherLat, 5) + "'><br>";
+        html += "Weather lon: <input name='lon' value='" + String(ac.weatherLon, 5) + "'><br>";
         html += "<input type='submit' value='Save'>";
         html += "</form>";
         html += "<p><a href='";

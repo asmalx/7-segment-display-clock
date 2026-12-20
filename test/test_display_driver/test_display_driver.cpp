@@ -454,6 +454,14 @@ TEST_F(SegmentDisplayDriverTest, displaySizeAccessors)
     EXPECT_EQ(display->displayPixelsHeight(), ROWS * PIXELS_ROWS);
 }
 
+TEST(SegmentDisplayDriverText, textWidthAddsSpacingBetweenSymbols)
+{
+    SolidFont font(4, 6);
+    EXPECT_EQ(SegmentDisplayDriver::textWidth("", &font, 2), 0);
+    EXPECT_EQ(SegmentDisplayDriver::textWidth("A", &font, 2), 4);
+    EXPECT_EQ(SegmentDisplayDriver::textWidth("ABC", &font, 2), 4 * 3 + 2 * 2);
+}
+
 int main(int argc, char **argv)
 {
     ::testing::InitGoogleTest(&argc, argv);

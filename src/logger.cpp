@@ -6,8 +6,6 @@
 SimpleSerialLogger::SimpleSerialLogger(bool enableColor)
     : hs(nullptr), useColor(enableColor)
 {
-    history.reserve(LOG_HISTORY_CAPACITY_BYTES);
-    history = "";
 }
 
 // -------------------------------------------
@@ -19,22 +17,11 @@ void SimpleSerialLogger::initialize(HardwareSerial& serial)
 }
 
 // -------------------------------------------
-// Append safely (trim from front if needed)
+// Append to the history (oldest lines are dropped)
 // -------------------------------------------
 void SimpleSerialLogger::appendHistory(const char* line)
 {
-    size_t incoming = strlen(line);
-
-    // Trim until enough room
-    while (history.length() + incoming > LOG_HISTORY_CAPACITY_BYTES) {
-        int nl = history.indexOf('\n');
-        if (nl < 0)
-            history.remove(0, incoming);   // fallback
-        else
-            history.remove(0, nl + 1);
-    }
-
-    history += line;
+    history.append(line);
 }
 
 // -------------------------------------------
@@ -87,9 +74,9 @@ void SimpleSerialLogger::error(const char *msg)
 }
 
 // -------------------------------------------
-const String* SimpleSerialLogger::getHistory()
+const char* SimpleSerialLogger::getHistory()
 {
-    return &history;
+    return history.c_str();
 }
 
 uint16_t SimpleSerialLogger::historySize()

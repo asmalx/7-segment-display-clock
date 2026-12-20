@@ -411,6 +411,7 @@ The pins come from [`src/main.cpp`](src/main.cpp), [`src/max7219driver.cpp`](src
 
 The firmware also accepts a BME280 on boards sold as "BMP280" (same pressure registers).
 A sensor that is not found at startup is searched again every 30 s.
+Nothing waits for a sensor: the AHT20 measurement starts in one second and is read in the next, with a CRC check. A sensor that stops answering cannot block the display or the web server.
 
 ### 6.4 Sensor value validation
 
@@ -439,7 +440,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 
 | Feature | Details |
 |---|---|
-| Clock | Large `HH:MM` with font 1. Seconds bar on the bottom row. `--:--` while the time is unknown. |
+| Clock | Large `HH:MM` with font 1, centered. Wide times (such as `00:00`) use less spacing. Seconds bar on the bottom row. `--:--` while the time is unknown. |
 | Sensor views | Temperature, humidity and pressure with font 2. |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
@@ -487,12 +488,12 @@ flowchart TB
 | `HardwareClock` | `clock.*` | Keeps UTC time with a 250 ms timer tick, gives local time. |
 | `TimeKeeper` | `time-keeper.*` | Sets the clock only from a valid NTP time or snapshot. No Arduino dependency. |
 | `NtpTimeSource` | `ntp-time-source.*` | Background SNTP, reports each completed sync. |
-| RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory over software resets. |
-| `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points). |
+| RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory. Restored only after a software, watchdog or crash reset. |
+| `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
-| `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS, NTP. |
-| `ApplicationConfig` | `application-config.*` | Stores Wi-Fi and location in EEPROM. |
-| `SimpleSerialLogger` | `logger.*` | Serial log with color, keeps the last 5 KB for the web UI. |
+| `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS. |
+| `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and location in EEPROM with checksum. Validates input. |
+| `SimpleSerialLogger` | `logger.*` | Serial log with color, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
 | `DataFormatter` | `formatter.h` | Formats time and weather strings. |
 
 ### 7.3 Display driver API
@@ -539,12 +540,12 @@ The main loop runs every 50 ms.
 
 | View | Content | Font | Duration |
 |---|---|---|---|
-| 0 | `HH:MM` and seconds bar | font 1 | approx. 60 s |
-| 1 | `t` + temperature (°C), `t--` if unknown | font 2 | approx. 10 s |
-| 2 | `h` + humidity (%), `h--%` if unknown | font 2 | approx. 10 s |
-| 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | approx. 5 s |
+| 0 | `HH:MM` and seconds bar | font 1 | 60 s |
+| 1 | `t` + temperature (°C), `t--` if unknown | font 2 | 10 s |
+| 2 | `h` + humidity (%), `h--%` if unknown | font 2 | 10 s |
+| 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | 5 s |
 
-To change the durations, edit `viewLimits` in [`src/main.cpp`](src/main.cpp).
+To change the durations, edit `viewSeconds` in [`src/main.cpp`](src/main.cpp).
 
 ### 7.5 Build and flash
 
@@ -563,7 +564,7 @@ pio run -e esp8266mod -t upload      # build and flash
 pio device monitor -b 74880          # serial log
 ```
 
-Libraries (installed by PlatformIO): `adafruit/Adafruit AHTX0 ^2.0.0`, `adafruit/Adafruit BMP280 Library`.
+Library (installed by PlatformIO, version pinned): `adafruit/Adafruit BMP280 Library @ 2.6.8`. The AHT20 is read directly over I²C (`aht20-protocol.*`).
 
 ### 7.6 First start: Wi-Fi setup
 
@@ -574,7 +575,7 @@ sequenceDiagram
     participant R as Home router
     C->>C: Read Wi-Fi from EEPROM
     alt No Wi-Fi stored or connect fails (15 s)
-        C->>C: Start access point "ClockSetup"<br/>(keep retrying the stored network in the background)
+        C->>C: Start access point "ClockSetup"<br/>(retry the stored network: 15 s every 2 min,<br/>not while a phone is connected)
         P->>C: Connect to "ClockSetup" (password 11111111)
         P->>C: Open http://192.168.4.1/setup
         P->>C: Send SSID and password
@@ -600,20 +601,41 @@ sequenceDiagram
 | Mode | Path | Method | Function |
 |---|---|---|---|
 | AP | `/` | GET | Link to the setup page. |
-| AP | `/setup` | GET | Wi-Fi form. With `?s=<ssid>&p=<password>`: saves and restarts. |
+| AP | `/setup` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
 | Station | `/` | GET | Redirects to `/status`. |
 | Station | `/status` | GET | Time, time source, last NTP sync, saved location and the log history (plain text). |
-| Station | `/configure` | GET | Location form. With `?lat=<value>&lon=<value>`: saves the values. |
+| Station | `/configure` | GET | Location form. With `?lat=<value>&lon=<value>`: checks and saves the values. |
 
 ### 7.8 Stored settings (EEPROM)
 
+The settings are one record with a header and a checksum:
+
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 32 | Wi-Fi SSID |
-| 32 | 64 | Wi-Fi password |
-| 96 | 4 | Weather latitude (`float`) |
-| 100 | 4 | Weather longitude (`float`) |
+| 0 | 4 | Magic number `0xC10C5E77` |
+| 4 | 2 | Format version (2) |
+| 6 | 2 | Record size |
+| 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) |
+| 41 | 64 | Wi-Fi password |
+| 105 | 3 | (padding) |
+| 108 | 4 | Weather latitude (`float`) |
+| 112 | 4 | Weather longitude (`float`) |
+| 116 | 4 | Checksum (FNV-1a over bytes 0–115) |
 | — | 512 | Reserved EEPROM size |
+
+| EEPROM content at boot | Result |
+|---|---|
+| Valid record | Settings loaded |
+| Older format: version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, rewritten once in the new format |
+| Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
+
+Input checks in the web UI:
+
+| Value | Accepted |
+|---|---|
+| SSID | 1–32 bytes of UTF-8 (a Cyrillic letter is 2 bytes), no control characters |
+| Password | Empty (open network) or 8–63 printable characters |
+| Latitude, longitude | Decimal degrees (`.` or `,`), −90…90 and −180…180 |
 
 > Latitude and longitude are stored, but the firmware does not use them yet (weather is planned).
 
@@ -636,8 +658,8 @@ stateDiagram-v2
 | Only valid time changes the clock | NTP results must be between 2024-01-01 and 2099-12-31 (UTC). Other values are rejected and counted. |
 | No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets or changes it. |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
-| Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or restart, the time comes back from it. A power loss clears it. |
-| Wi-Fi lost at boot | The setup access point starts, and the stored network is retried in the background. The first sync happens as soon as the network is back. |
+| Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
+| Wi-Fi lost at boot | The setup access point starts. The stored network is retried for 15 s every 2 min, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When the network connects, the clock restarts in station mode (the time is kept) and syncs. |
 
 **Time zone.** Set `TIME_ZONE` in [`src/main.cpp`](src/main.cpp). It is a POSIX TZ rule with daylight saving time:
 
@@ -667,7 +689,7 @@ stateDiagram-v2
 
 ![font2](docs/images/font2-charset.png)
 
-> The fonts have no glyph for the space character (`' '`). Do not put spaces in text for `putText()`. Use a pixel offset instead.
+> The fonts have no glyph for the space character (`' '`). A space, and any character without a glyph, is drawn empty and H / 4 pixels wide.
 
 ### 8.2 Font data format
 
@@ -692,7 +714,9 @@ pixel(i, j) = bit (i + j*H) % 8 of byte  start + (i + j*H) / 8
 | `fontOffsetsN[]` | `uint16_t`, `PROGMEM`, 95 entries | Start index of each glyph. The last entry is the total size. |
 
 - Glyph index: `c - '!'`.
-- Glyph width: `(offset[k+1] - offset[k]) * 8 / H` (rounded down).
+- The last byte of a glyph is padded with zero bits: `bytes = ceil(H * W / 8)`.
+- Glyph width: `(offset[k+1] - offset[k]) * 8 / H` (rounded down). This is exact for `H >= 8`.
+- A glyph with 0 bytes is empty.
 - The height `H` is a constructor parameter: `Font(fontBitmap1, fontOffsets1, 33)`.
 
 ### 8.3 Font generator (`font2bitmap/`)
@@ -705,7 +729,7 @@ The tools convert any TTF/OTF font into this format.
 | `window.py` | GUI layout. |
 | `font_transform.py` | `render_char()`: renders one glyph at a fixed height. `pack_bitmaps()`: preview sheet. |
 | `encoding.py` | `toVerticalEncodedBitmap()`: packs a glyph into the column format. |
-| `codegen.py` | Old C code generator (see note below). |
+| `codegen.py` | `generate_C_code()`: C code export in the firmware format. |
 | `UART-7seg.ipynb` | Main workbench: font tests, **C code export**, UART demos. |
 | `UART.ipynb` | Earlier version of the workbench. |
 
@@ -745,17 +769,19 @@ python3 main.py
 1. Open `font2bitmap/UART-7seg.ipynb` in Jupyter.
 2. Run the cells in **Font transform**, **Bitmap generator from fonts** and **Encoding**.
 3. Set `font_path` to your font file.
-4. In **Parsing to C arr**, run:
+4. Run:
    ```python
+   import codegen
    bitmaps = [render_char(c, font_path, <size>, 0, 33) > 127 for c in ASCII_CHARS]
-   print(generate_C_code(ASCII_CHARS, bitmaps))
+   bitmap_code, offsets_code = codegen.generate_C_code(ASCII_CHARS, bitmaps, name="3")
+   print(bitmap_code); print(offsets_code)
    ```
-5. Copy the output into `src/fonts.cpp`. Rename `fontData` → `fontBitmap3` and `fontOffsets` → `fontOffsets3`.
-6. In `src/fonts.h`, add `extern const uint8_t fontBitmap3[];` and `extern const uint16_t fontOffsets3[];`.
+5. Copy the output into `src/fonts.cpp` and add `const uint16_t fontBitmap3Size = sizeof(fontBitmap3);`.
+6. In `src/fonts.h`, add `fontBitmap3`, `fontOffsets3` and `fontBitmap3Size` to the `extern` lines.
 7. In `src/main.cpp`, add `Font font3 = Font(fontBitmap3, fontOffsets3, 33);`.
 8. Make sure the font fits in flash. A 33 px font needs approx. 6–9 KB.
 
-> Use the `generate_C_code()` function from the notebook. The version in `codegen.py` writes `fontOffsets[][2]` (start, length). The firmware needs a flat `uint16_t` offsets array.
+> Add the new font to `test/test_font/test_font.cpp` (`checkFont`): it checks that the offsets and the byte counts match.
 
 ### 8.5 Choosing a font
 
@@ -820,6 +846,12 @@ pio test -e native
 | Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
+| Settings record | Blank and damaged EEPROM, any flipped bit, migration of both older formats, UTF-8 SSID up to 32 bytes, password/coordinate checks. |
+| Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
+| AHT20 protocol | Value conversion, busy and missing sensor, CRC: every single-bit error. |
+| Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
+| Sensor history | Oldest-first order at every fill level and after wrap. |
+| View cycle | Each view lasts exactly its duration. |
 
 ### Continuous integration
 
@@ -828,6 +860,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 | Job | Command |
 |---|---|
 | Unit tests | `pio test -e native` |
+| Font tools | `python -m unittest discover -s font2bitmap/tests` (glyph size, packing, encoding, C code format) |
 | Firmware build, ESP8266 | `pio run -e esp8266mod` (the `firmware.bin` is kept as an artifact) |
 | Firmware build, ESP32 | `pio run -e upesy_wroom` (the `firmware.bin` is kept as an artifact) |
 
@@ -843,16 +876,22 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── max7219driver.*          SPI driver for the MAX7219 chain
 │   ├── imax7219driver.h         Driver interface (for mocks)
 │   ├── font.h, fonts.*          Font interface and the two built-in fonts
+│   ├── pgm-compat.h             Flash access, also on the PC (tests)
 │   ├── clock.*                  250 ms timer clock (UTC)
 │   ├── time-keeper.*            Time validation and sync rules (no Arduino dependency)
 │   ├── ntp-time-source.*        Background SNTP
 │   ├── rtc-store.*              Time snapshot in RTC memory
 │   ├── climateSensor.*          AHT20 + BMP280
+│   ├── aht20-protocol.*         AHT20 frame parsing and CRC (no Arduino dependency)
 │   ├── sensor-filter.*          Sensor value validation (no Arduino dependency)
+│   ├── ring-history.h           Fixed-size history buffer (no Arduino dependency)
+│   ├── view-cycle.h             Display view rotation (no Arduino dependency)
 │   ├── IClimateSensor.h         Sensor interface
 │   ├── web-client.*             Wi-Fi, web UI, NTP
 │   ├── application-config.*     EEPROM settings
-│   ├── logger.*                 Serial logger with history
+│   ├── config-record.*          Settings record, checksum, input checks (no Arduino dependency)
+│   ├── logger.*                 Serial logger
+│   ├── log-history.h            Log history buffer (no Arduino dependency)
 │   └── formatter.h              String formatting
 ├── test/test_display_driver/    GoogleTest unit tests (env:native)
 ├── .github/workflows/ci.yml     CI: unit tests and firmware builds
@@ -880,14 +919,13 @@ python3 docs/make_images.py .
 
 | Area | Issue |
 |---|---|
-| Fonts | `drawSymbol()` returns the wrong "fits" value and does not draw the last row and column. A space or non-ASCII character reads outside the font table. |
-| Config | A new (empty) EEPROM is read as a stored Wi-Fi network. |
-| Logger | A log line longer than 5 KB causes an endless loop. |
-| Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. |
+| Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. See [4.9](#49-logic-levels). |
+| Firmware | Pinned to the older ESP32 platform (Arduino-ESP32 2.x). The 3.x timer API is different. |
+| Firmware | ESP32 with Arduino-ESP32 2.x has a 32-bit `time_t`: the clock works until 2038-01-19. |
 
 ### 12.2 Roadmap
 
-- [ ] Fix the issues above.
+- [ ] Port to Arduino-ESP32 3.x (new timer API).
 - [ ] Weather view (location is already stored).
 - [ ] 24 h sensor graph (history is already collected).
 - [ ] Brightness control (manual, web or light sensor).
@@ -903,6 +941,6 @@ python3 docs/make_images.py .
 | Part | License |
 |---|---|
 | Project (firmware, tools, hardware files, documentation) | See [`LICENSE`](LICENSE). |
-| Adafruit AHTX0 and Adafruit BMP280 libraries | BSD (downloaded by PlatformIO, not included) |
+| Adafruit BMP280 library | BSD (downloaded by PlatformIO, not included) |
 | Arduino cores for ESP8266 / ESP32 | LGPL 2.1 (downloaded by PlatformIO, not included) |
 | Font files | Not included. Each font has its own license. Check it before you use a font or publish data generated from it. |
