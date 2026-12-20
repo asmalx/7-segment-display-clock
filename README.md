@@ -411,6 +411,7 @@ The pins come from [`src/main.cpp`](src/main.cpp), [`src/max7219driver.cpp`](src
 
 The firmware also accepts a BME280 on boards sold as "BMP280" (same pressure registers).
 A sensor that is not found at startup is searched again every 30 s.
+Nothing waits for a sensor: the AHT20 measurement starts in one second and is read in the next, with a CRC check. A sensor that stops answering cannot block the display or the web server.
 
 ### 6.4 Sensor value validation
 
@@ -487,10 +488,10 @@ flowchart TB
 | `HardwareClock` | `clock.*` | Keeps UTC time with a 250 ms timer tick, gives local time. |
 | `TimeKeeper` | `time-keeper.*` | Sets the clock only from a valid NTP time or snapshot. No Arduino dependency. |
 | `NtpTimeSource` | `ntp-time-source.*` | Background SNTP, reports each completed sync. |
-| RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory over software resets. |
+| RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory. Restored only after a software, watchdog or crash reset. |
 | `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
-| `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS, NTP. |
+| `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS. |
 | `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and location in EEPROM with checksum. Validates input. |
 | `SimpleSerialLogger` | `logger.*` | Serial log with color, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
 | `DataFormatter` | `formatter.h` | Formats time and weather strings. |
@@ -563,7 +564,7 @@ pio run -e esp8266mod -t upload      # build and flash
 pio device monitor -b 74880          # serial log
 ```
 
-Libraries (installed by PlatformIO): `adafruit/Adafruit AHTX0 ^2.0.0`, `adafruit/Adafruit BMP280 Library`.
+Library (installed by PlatformIO, version pinned): `adafruit/Adafruit BMP280 Library @ 2.6.8`. The AHT20 is read directly over I²C (`aht20-protocol.*`).
 
 ### 7.6 First start: Wi-Fi setup
 
@@ -574,7 +575,7 @@ sequenceDiagram
     participant R as Home router
     C->>C: Read Wi-Fi from EEPROM
     alt No Wi-Fi stored or connect fails (15 s)
-        C->>C: Start access point "ClockSetup"<br/>(keep retrying the stored network in the background)
+        C->>C: Start access point "ClockSetup"<br/>(retry the stored network: 15 s every 2 min,<br/>not while a phone is connected)
         P->>C: Connect to "ClockSetup" (password 11111111)
         P->>C: Open http://192.168.4.1/setup
         P->>C: Send SSID and password
@@ -612,26 +613,27 @@ The settings are one record with a header and a checksum:
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 4 | Magic number `0xC10C5E77` |
-| 4 | 2 | Format version (1) |
+| 4 | 2 | Format version (2) |
 | 6 | 2 | Record size |
-| 8 | 32 | Wi-Fi SSID |
-| 40 | 64 | Wi-Fi password |
-| 104 | 4 | Weather latitude (`float`) |
-| 108 | 4 | Weather longitude (`float`) |
-| 112 | 4 | Checksum (FNV-1a over bytes 0–111) |
+| 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) |
+| 41 | 64 | Wi-Fi password |
+| 105 | 3 | (padding) |
+| 108 | 4 | Weather latitude (`float`) |
+| 112 | 4 | Weather longitude (`float`) |
+| 116 | 4 | Checksum (FNV-1a over bytes 0–115) |
 | — | 512 | Reserved EEPROM size |
 
 | EEPROM content at boot | Result |
 |---|---|
 | Valid record | Settings loaded |
-| Old format (firmware before the record header): SSID, password, location at offset 0 | Settings kept, rewritten once in the new format |
+| Older format: version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, rewritten once in the new format |
 | Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
 
 Input checks in the web UI:
 
 | Value | Accepted |
 |---|---|
-| SSID | 1–31 printable characters |
+| SSID | 1–32 bytes of UTF-8 (a Cyrillic letter is 2 bytes), no control characters |
 | Password | Empty (open network) or 8–63 printable characters |
 | Latitude, longitude | Decimal degrees (`.` or `,`), −90…90 and −180…180 |
 
@@ -656,8 +658,8 @@ stateDiagram-v2
 | Only valid time changes the clock | NTP results must be between 2024-01-01 and 2099-12-31 (UTC). Other values are rejected and counted. |
 | No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets or changes it. |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
-| Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or restart, the time comes back from it. A power loss clears it. |
-| Wi-Fi lost at boot | The setup access point starts, and the stored network is retried in the background. When it connects, the clock restarts in station mode (the time is kept) and syncs. |
+| Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
+| Wi-Fi lost at boot | The setup access point starts. The stored network is retried for 15 s every 2 min, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When the network connects, the clock restarts in station mode (the time is kept) and syncs. |
 
 **Time zone.** Set `TIME_ZONE` in [`src/main.cpp`](src/main.cpp). It is a POSIX TZ rule with daylight saving time:
 
@@ -844,8 +846,9 @@ pio test -e native
 | Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
-| Settings record | Blank and damaged EEPROM, any flipped bit, old format migration, SSID/password/coordinate checks. |
+| Settings record | Blank and damaged EEPROM, any flipped bit, migration of both older formats, UTF-8 SSID up to 32 bytes, password/coordinate checks. |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
+| AHT20 protocol | Value conversion, busy and missing sensor, CRC: every single-bit error. |
 | Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
 | Sensor history | Oldest-first order at every fill level and after wrap. |
 | View cycle | Each view lasts exactly its duration. |
@@ -857,6 +860,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 | Job | Command |
 |---|---|
 | Unit tests | `pio test -e native` |
+| Font tools | `python -m unittest discover -s font2bitmap/tests` (glyph size, packing, encoding, C code format) |
 | Firmware build, ESP8266 | `pio run -e esp8266mod` (the `firmware.bin` is kept as an artifact) |
 | Firmware build, ESP32 | `pio run -e upesy_wroom` (the `firmware.bin` is kept as an artifact) |
 
@@ -878,6 +882,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── ntp-time-source.*        Background SNTP
 │   ├── rtc-store.*              Time snapshot in RTC memory
 │   ├── climateSensor.*          AHT20 + BMP280
+│   ├── aht20-protocol.*         AHT20 frame parsing and CRC (no Arduino dependency)
 │   ├── sensor-filter.*          Sensor value validation (no Arduino dependency)
 │   ├── ring-history.h           Fixed-size history buffer (no Arduino dependency)
 │   ├── view-cycle.h             Display view rotation (no Arduino dependency)
@@ -916,6 +921,7 @@ python3 docs/make_images.py .
 |---|---|
 | Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. See [4.9](#49-logic-levels). |
 | Firmware | Pinned to the older ESP32 platform (Arduino-ESP32 2.x). The 3.x timer API is different. |
+| Firmware | ESP32 with Arduino-ESP32 2.x has a 32-bit `time_t`: the clock works until 2038-01-19. |
 
 ### 12.2 Roadmap
 
@@ -935,6 +941,6 @@ python3 docs/make_images.py .
 | Part | License |
 |---|---|
 | Project (firmware, tools, hardware files, documentation) | See [`LICENSE`](LICENSE). |
-| Adafruit AHTX0 and Adafruit BMP280 libraries | BSD (downloaded by PlatformIO, not included) |
+| Adafruit BMP280 library | BSD (downloaded by PlatformIO, not included) |
 | Arduino cores for ESP8266 / ESP32 | LGPL 2.1 (downloaded by PlatformIO, not included) |
 | Font files | Not included. Each font has its own license. Check it before you use a font or publish data generated from it. |

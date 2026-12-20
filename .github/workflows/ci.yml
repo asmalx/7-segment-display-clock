@@ -22,8 +22,19 @@ jobs:
         with:
           path: ~/.platformio
           key: pio-native-${{ hashFiles('platformio.ini') }}
-      - run: pip install platformio
+      - run: pip install platformio==6.2.0
       - run: pio test -e native
+
+  tools:
+    name: Font tools (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "numpy<3" "pillow>=10.1"
+      - run: python -m unittest discover -s font2bitmap/tests -v
 
   firmware:
     name: Firmware build (${{ matrix.env }})
@@ -41,7 +52,7 @@ jobs:
         with:
           path: ~/.platformio
           key: pio-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
-      - run: pip install platformio
+      - run: pip install platformio==6.2.0
       - run: pio run -e ${{ matrix.env }}
       - uses: actions/upload-artifact@v4
         with:

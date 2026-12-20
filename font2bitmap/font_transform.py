@@ -1,5 +1,4 @@
 from PIL import Image, ImageFont, ImageDraw
-import matplotlib.pyplot as plt
 import numpy as np
 
 
@@ -11,30 +10,32 @@ IN:
     char (str): The character to render.
 OUT:
     (ww, hh, w0, h0)
-    ww, hh - width, height of character
-    w0, h0 - start of left top corner
-
+    ww, hh - width, height of character: first to last pixel with ink
+    w0, h0 - left top corner of the ink, relative to the drawing position
 '''
 
 
-def get_char_size(font_path: str, font_size: int, char: str):
-    font = ImageFont.truetype(font_path, font_size)
-    constSize = (256, 256)
-    image = Image.new("L", constSize, color=0) 
-    draw = ImageDraw.Draw(image)
-    draw.text((0,0), char, font=font, fill=1)  # Black text
+def measure_char(font, char: str):
+    """Same as get_char_size(), for a loaded ImageFont."""
+    size = int(getattr(font, "size", 64))
+    margin = 2 * size + 8  # room for glyphs that extend left/up of the origin
+    image = Image.new("L", (4 * size + 16, 4 * size + 16), color=0)
+    ImageDraw.Draw(image).text((margin, margin), char, font=font, fill=255)
 
-    image = np.array(image)
-    ww,hh = 0, 0
-    h0, w0 = 0, 0
-    B = (np.ones((1, 256)) @ image) > 0
-    w0 = B.argmax()
-    ww = B.sum()
-    # axis Y
-    B = (image @ np.ones((256, 1))) > 0
-    h0 = B.argmax()
-    hh = B.sum()
-    return (ww, hh, w0, h0)
+    ink = np.array(image) > 0
+    cols = np.where(ink.any(axis=0))[0]
+    rows = np.where(ink.any(axis=1))[0]
+    if len(cols) == 0:
+        return (0, 0, 0, 0)  # no ink, for example a space
+
+    # extent, not the count of columns/rows with ink: '"', '=', 'i' have gaps
+    ww = int(cols[-1] - cols[0] + 1)
+    hh = int(rows[-1] - rows[0] + 1)
+    return (ww, hh, int(cols[0] - margin), int(rows[0] - margin))
+
+
+def get_char_size(font_path: str, font_size: int, char: str):
+    return measure_char(ImageFont.truetype(font_path, font_size), char)
 
 
 '''
@@ -55,10 +56,13 @@ RETURNS:
 
 
 def render_char(char:str, font_path: str, font_size: int, x_padding: int, height: int):
-    font = ImageFont.truetype(font_path, font_size)
+    return render_char_with_font(char, ImageFont.truetype(font_path, font_size), x_padding, height)
 
-     # Get the bounding box and start coordinates of the char
-    text_width, text_height, w0, h0 = get_char_size(font_path, font_size, char) 
+
+def render_char_with_font(char: str, font, x_padding: int, height: int):
+    """Same as render_char(), for a loaded ImageFont."""
+    # Get the bounding box and start coordinates of the char
+    text_width, text_height, w0, h0 = measure_char(font, char)
     # define real width of symbol image
     final_width = text_width + x_padding
         
@@ -89,31 +93,25 @@ def pack_bitmaps(bitmaps: list, image_max_width: int):
     lines = [[]]
     W = 1
     for b in bitmaps:
-        h, w = b.shape
-        if (W + w + 1) < image_max_width:
-            lines[-1].append(b)
-            W = W + w + 1
-        else:
+        b = np.asarray(b, dtype=float)[:, : image_max_width - 2]  # a glyph wider than the image is cut
+        w = b.shape[1]
+        if lines[-1] and W + w + 1 >= image_max_width:
+            lines.append([])  # wrap: the glyph starts the next line
             W = 1
-            lines.append([])
-        
+        lines[-1].append(b)
+        W = W + w + 1
+
     h = bitmaps[0].shape[0]
-    M = np.zeros(((h + 1) * len(lines), image_max_width, 3))      
+    M = np.zeros(((h + 1) * len(lines), image_max_width, 3))
     M[:, :, 2] = 1.0
     for i, line in enumerate(lines):
         wi = 0
-        for j, b in enumerate(line):
+        for b in line:
             wj = b.shape[1]
-            M[i + i*h:i + (i+1)*h, 1 + wi:1 + wi+wj, 0] = b / b.max()
-            M[i + i*h:i + (i+1)*h, 1 + wi:1 + wi+wj, 1] = b / b.max()
-            M[i + i*h:i + (i+1)*h, 1 + wi:1 + wi+wj, 2] = b / b.max()
-
+            peak = b.max() if b.size else 0
+            pixels = b / peak if peak > 0 else b  # empty glyph: stays black
+            for ch in range(3):
+                M[i + i*h:i + (i+1)*h, 1 + wi:1 + wi+wj, ch] = pixels
             wi = wi + wj + 1
-                
-    
-    return M
-    
-    
-    
 
-    
+    return M

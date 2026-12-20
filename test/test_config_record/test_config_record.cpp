@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include <string>
 #include <vector>
 
 #include "config-record.h"
@@ -18,11 +19,71 @@ static ApplicationConfigData sample()
     return d;
 }
 
+// the older formats, as the earlier firmware wrote them
+struct OldData
+{
+    char ssid[32];
+    char password[64];
+    float weatherLat;
+    float weatherLon;
+};
+
+struct OldRecordV1
+{
+    uint32_t magic;
+    uint16_t version;
+    uint16_t size;
+    OldData data;
+    uint32_t checksum;
+};
+
+static OldData oldSample()
+{
+    OldData d;
+    memset(&d, 0, sizeof(d));
+    strcpy(d.ssid, "HomeNet");
+    strcpy(d.password, "secret123");
+    d.weatherLat = 50.45f;
+    d.weatherLon = 30.52f;
+    return d;
+}
+
+static OldRecordV1 sealV1(const OldData &d)
+{
+    OldRecordV1 r;
+    memset(&r, 0, sizeof(r));
+    r.magic = 0xC10C5E77;
+    r.version = 1;
+    r.size = sizeof(OldRecordV1);
+    r.data = d;
+    uint32_t h = 2166136261u;
+    const uint8_t *p = (const uint8_t *)&r;
+    for (size_t i = 0; i < offsetof(OldRecordV1, checksum); i++)
+        h = (h ^ p[i]) * 16777619u;
+    r.checksum = h;
+    return r;
+}
+
 static std::vector<uint8_t> eepromWith(const void *data, size_t n, uint8_t fill = 0xFF)
 {
     std::vector<uint8_t> e(512, fill);
     memcpy(e.data(), data, n);
     return e;
+}
+
+TEST(ConfigRecord, roundTripWith32ByteUtf8Name)
+{
+    ApplicationConfigData d = sample();
+    std::string name;
+    for (int i = 0; i < 16; i++)
+        name += "\xD0\x94";
+    strcpy(d.ssid, name.c_str());
+    StoredConfig rec = sealConfig(d);
+    auto e = eepromWith(&rec, sizeof(rec));
+
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
+    EXPECT_EQ(std::string(out.ssid), name);
 }
 
 TEST(ConfigRecord, roundTrip)
@@ -69,10 +130,10 @@ TEST(ConfigRecord, anyFlippedBitIsDetected)
     }
 }
 
-// settings saved by the firmware before this change: struct at address 0
-TEST(ConfigRecord, legacyLayoutIsMigrated)
+// settings saved by the firmware before the record format: struct at address 0
+TEST(ConfigRecord, unversionedLayoutIsMigrated)
 {
-    ApplicationConfigData legacy = sample();
+    OldData legacy = oldSample();
     auto e = eepromWith(&legacy, sizeof(legacy));
 
     ApplicationConfigData out;
@@ -82,9 +143,31 @@ TEST(ConfigRecord, legacyLayoutIsMigrated)
     EXPECT_FLOAT_EQ(out.weatherLat, 50.45f);
 }
 
+TEST(ConfigRecord, version1RecordIsMigrated)
+{
+    OldRecordV1 rec = sealV1(oldSample());
+    auto e = eepromWith(&rec, sizeof(rec));
+
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
+    EXPECT_STREQ(out.ssid, "HomeNet");
+    EXPECT_STREQ(out.password, "secret123");
+    EXPECT_FLOAT_EQ(out.weatherLon, 30.52f);
+}
+
+TEST(ConfigRecord, damagedVersion1RecordIsNotTrusted)
+{
+    OldRecordV1 rec = sealV1(oldSample());
+    rec.data.weatherLat = 1.0f; // checksum no longer matches
+    auto e = eepromWith(&rec, sizeof(rec));
+
+    ApplicationConfigData out;
+    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
+}
+
 TEST(ConfigRecord, legacyWithGarbageLocationKeepsWiFi)
 {
-    ApplicationConfigData legacy = sample();
+    OldData legacy = oldSample();
     legacy.weatherLat = NAN;
     legacy.weatherLon = 1e30f;
     auto e = eepromWith(&legacy, sizeof(legacy));
@@ -98,7 +181,7 @@ TEST(ConfigRecord, legacyWithGarbageLocationKeepsWiFi)
 
 TEST(ConfigRecord, unterminatedStringsAreRejected)
 {
-    ApplicationConfigData legacy;
+    OldData legacy;
     memset(&legacy, 'A', sizeof(legacy));
     auto e = eepromWith(&legacy, sizeof(legacy));
 
@@ -117,11 +200,27 @@ TEST(ConfigRecord, tooShortBufferGivesDefaults)
 TEST(ConfigValidation, ssid)
 {
     EXPECT_TRUE(isValidSsid("HomeNet"));
-    EXPECT_TRUE(isValidSsid("1234567890123456789012345678901")); // 31
+    EXPECT_TRUE(isValidSsid("12345678901234567890123456789012"));   // 32: Wi-Fi limit
+    EXPECT_FALSE(isValidSsid("123456789012345678901234567890123")); // 33
     EXPECT_FALSE(isValidSsid(""));
-    EXPECT_FALSE(isValidSsid("12345678901234567890123456789012")); // 32
     EXPECT_FALSE(isValidSsid("bad\x01name"));
+    EXPECT_FALSE(isValidSsid("tab\tname"));
     EXPECT_FALSE(isValidSsid("\xFF\xFF"));
+
+    // UTF-8: Cyrillic letters take 2 bytes each
+    EXPECT_TRUE(isValidSsid("\xD0\x94\xD1\x96\xD0\xBC")); // 3 letters, 6 bytes
+    std::string sixteen;
+    for (int i = 0; i < 16; i++)
+        sixteen += "\xD0\x94";
+    EXPECT_TRUE(isValidSsid(sixteen.c_str()));                  // 32 bytes
+    EXPECT_FALSE(isValidSsid((sixteen + "\xD0\x94").c_str()));  // 34 bytes
+    EXPECT_TRUE(isValidSsid("Caf\xC3\xA9 \xF0\x9F\x93\xB6"));   // accent and emoji
+
+    // broken UTF-8
+    EXPECT_FALSE(isValidSsid("\xD0"));          // cut sequence
+    EXPECT_FALSE(isValidSsid("\xD0" "A"));         // missing continuation
+    EXPECT_FALSE(isValidSsid("\x94" "abc"));       // continuation without lead
+    EXPECT_FALSE(isValidSsid("\xC0\x80"));      // overlong
 }
 
 TEST(ConfigValidation, password)
