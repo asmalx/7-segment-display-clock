@@ -1,5 +1,6 @@
 #include "wifi-portal.h"
 #include "app-config.h"
+#include "dashboard-page.h"
 
 // text from users (network names) must not become HTML
 static String htmlEscape(const String &in)
@@ -218,9 +219,12 @@ void WifiPortal::setupSTAHandlers()
               { handleSettings(); });
 
     server.on("/", [this]()
+              { server.send_P(200, "text/html", DASHBOARD_HTML); });
+
+    server.on(PATH_API_STATUS, [this]()
               {
-        server.sendHeader("Location", PATH_STATUS);
-        server.send(302, "text/plain", "Redirecting..."); });
+        server.sendHeader("Cache-Control", "no-store");
+        server.send(200, "application/json", statusJson()); });
 }
 
 // common time zones for the form; any other POSIX TZ rule can be typed in
@@ -338,6 +342,6 @@ void WifiPortal::handleSettings()
 
     body += "<p><input type='submit' value='Save'></p></form><p><a href='";
     body += PATH_STATUS;
-    body += "'>Status</a></p>";
+    body += "'>Status</a> | <a href='/'>Start page</a></p>";
     server.send(200, "text/html", page(body));
 }
