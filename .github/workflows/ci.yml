@@ -5,9 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to a pull request cancels its older run. Runs on main are
+# never cancelled: merging several PRs in a row must give each merge its
+# own result (a cancelled run shows as failed).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unit-tests:
