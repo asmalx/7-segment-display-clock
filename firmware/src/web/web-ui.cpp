@@ -191,17 +191,6 @@ static const char *const TIME_ZONES[][2] = {
     {"PST8PDT,M3.2.0,M11.1.0", "Los Angeles, Vancouver"},
 };
 
-// the number fields of the settings form
-static const char *const NUMBER_ARGS[] = {"b", "nb", "nf", "nt", "v0", "v1", "v2", "v3"};
-
-static uint8_t *numberField(ApplicationConfigData &d, size_t i)
-{
-    uint8_t *const fields[] = {&d.brightness, &d.nightBrightness, &d.nightFromHour, &d.nightToHour,
-                               &d.viewSeconds[0], &d.viewSeconds[1], &d.viewSeconds[2], &d.viewSeconds[3]};
-    static_assert(sizeof(fields) / sizeof(fields[0]) == sizeof(NUMBER_ARGS) / sizeof(NUMBER_ARGS[0]), "one field per argument");
-    return fields[i];
-}
-
 // Reads the settings form into d. Returns an error message or nullptr.
 // The ranges are checked by settingsError() when the settings are saved.
 const char *WebUi::readSettingsForm(ApplicationConfigData &d)
@@ -212,8 +201,12 @@ const char *WebUi::readSettingsForm(ApplicationConfigData &d)
     memset(d.timeZone, 0, sizeof(d.timeZone));
     strncpy(d.timeZone, tz.c_str(), sizeof(d.timeZone) - 1);
 
-    for (size_t i = 0; i < sizeof(NUMBER_ARGS) / sizeof(NUMBER_ARGS[0]); i++)
-        if (!parseNumber(server.arg(NUMBER_ARGS[i]).c_str(), 255, *numberField(d, i)))
+    // the number fields of the form (names as in handleSettings)
+    const struct { const char *arg; uint8_t &field; } numbers[] = {
+        {"b", d.brightness}, {"nb", d.nightBrightness}, {"nf", d.nightFromHour}, {"nt", d.nightToHour},
+        {"v0", d.viewSeconds[0]}, {"v1", d.viewSeconds[1]}, {"v2", d.viewSeconds[2]}, {"v3", d.viewSeconds[3]}};
+    for (const auto &n : numbers)
+        if (!parseNumber(server.arg(n.arg).c_str(), 255, n.field))
             return "Numbers: whole numbers from 0 to 255.";
     return nullptr;
 }
@@ -265,9 +258,9 @@ void WebUi::handleSettings()
         body += String("<option value='") + zone[0] + "' label='" + zone[1] + "'>";
     body += "</datalist><br><small>Choose from the list (delete the text to see all), or type a POSIX TZ rule.</small>";
 
-    body += "<h3>Brightness (0-15)</h3>Day: " + numberInput("b", d.brightness, 15);
-    body += " Night: " + numberInput("nb", d.nightBrightness, 15);
-    body += "<br>Night from " + numberInput("nf", d.nightFromHour, 23) + ":00 to " + numberInput("nt", d.nightToHour, 23) + ":00";
+    body += String("<h3>Brightness (0-") + MAX_BRIGHTNESS + ")</h3>Day: " + numberInput("b", d.brightness, MAX_BRIGHTNESS);
+    body += " Night: " + numberInput("nb", d.nightBrightness, MAX_BRIGHTNESS);
+    body += "<br>Night from " + numberInput("nf", d.nightFromHour, MAX_HOUR) + ":00 to " + numberInput("nt", d.nightToHour, MAX_HOUR) + ":00";
     body += "<br><small>The same hour twice: no night brightness.</small>";
 
     body += "<h3>Views (seconds, 0 = off)</h3>";

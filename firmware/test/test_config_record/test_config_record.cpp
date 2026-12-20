@@ -55,11 +55,28 @@ static OldRecordV2 sealV2(const char *ssid, const char *password, float lat, flo
     return r;
 }
 
-static std::vector<uint8_t> eepromWith(const void *data, size_t n, uint8_t fill = 0xFF)
+static std::vector<uint8_t> eepromWith(const void *data, size_t n)
 {
-    std::vector<uint8_t> e(512, fill);
+    std::vector<uint8_t> e(512, 0xFF);
     memcpy(e.data(), data, n);
     return e;
+}
+
+static const uint32_t MAGIC = sealConfig(ApplicationConfigData{}).magic;
+
+// EEPROM with the record of d under another header (an older or newer
+// version, size): the fields that fit, zeros after them, a valid checksum
+static std::vector<uint8_t> recordWithHeader(const ApplicationConfigData &d, uint32_t magic, uint16_t version, uint16_t size)
+{
+    std::vector<uint8_t> bytes(size, 0);
+    StoredConfig rec = sealConfig(d);
+    memcpy(bytes.data(), &rec, size - 4 < sizeof(rec) - 4 ? size - 4 : sizeof(rec) - 4);
+    memcpy(bytes.data(), &magic, 4);
+    memcpy(bytes.data() + 4, &version, 2);
+    memcpy(bytes.data() + 6, &size, 2);
+    const uint32_t c = fnv(bytes.data(), size - 4);
+    memcpy(bytes.data() + size - 4, &c, 4);
+    return eepromWith(bytes.data(), bytes.size());
 }
 
 TEST(ConfigRecord, roundTripWith32ByteUtf8Name)
@@ -75,17 +92,6 @@ TEST(ConfigRecord, roundTripWith32ByteUtf8Name)
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
     EXPECT_EQ(std::string(out.wifi.ssid), name);
-}
-
-TEST(ConfigRecord, roundTrip)
-{
-    StoredConfig rec = sealConfig(sample());
-    auto e = eepromWith(&rec, sizeof(rec));
-
-    ApplicationConfigData out;
-    EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
-    EXPECT_STREQ(out.wifi.ssid, "HomeNet");
-    EXPECT_STREQ(out.wifi.password, "secret123");
 }
 
 // a new chip: all 0xFF. The old firmware took that as a network name.
@@ -155,16 +161,7 @@ TEST(ConfigRecord, damagedVersion2RecordIsNotTrusted)
 TEST(ConfigRecord, longerRecordFromANewerFirmwareKeepsKnownFields)
 {
     // a newer firmware appended 8 bytes of fields
-    StoredConfig rec = sealConfig(sample());
-    std::vector<uint8_t> bytes(sizeof(rec) + 8, 0xAB);
-    memcpy(bytes.data(), &rec, offsetof(StoredConfig, checksum));
-    const uint16_t version = 99, size = (uint16_t)bytes.size();
-    memcpy(bytes.data() + 4, &version, 2);
-    memcpy(bytes.data() + 6, &size, 2);
-    const uint32_t c = fnv(bytes.data(), size - 4);
-    memcpy(bytes.data() + size - 4, &c, 4);
-
-    std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
+    auto e = recordWithHeader(sample(), MAGIC, 99, sizeof(StoredConfig) + 8);
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_STREQ(out.wifi.ssid, "HomeNet");
@@ -177,16 +174,7 @@ TEST(ConfigRecord, version3RecordGetsTheDriftDefault)
     ApplicationConfigData d = sample();
     d.brightness = 7;
     d.driftPpm = 12.5f;
-    StoredConfig rec = sealConfig(d);
-    std::vector<uint8_t> bytes(176);
-    memcpy(bytes.data(), &rec, 172);
-    const uint16_t version = 3, size = 176;
-    memcpy(bytes.data() + 4, &version, 2);
-    memcpy(bytes.data() + 6, &size, 2);
-    const uint32_t c = fnv(bytes.data(), 172);
-    memcpy(bytes.data() + 172, &c, 4);
-
-    std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
+    auto e = recordWithHeader(d, MAGIC, 3, 176);
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_EQ(out.brightness, 7);
@@ -395,31 +383,16 @@ TEST(ConfigValidation, driftLimits)
     EXPECT_FALSE(isValidDrift(INFINITY));
 }
 
-// a sealed record with a changed header, to test the header checks
-static std::vector<uint8_t> recordWithHeader(uint32_t magic, uint16_t version, uint16_t size)
-{
-    std::vector<uint8_t> bytes(size, 0);
-    StoredConfig rec = sealConfig(sample());
-    memcpy(bytes.data(), &rec, size - 4 < sizeof(rec) - 4 ? size - 4 : sizeof(rec) - 4);
-    memcpy(bytes.data(), &magic, 4);
-    memcpy(bytes.data() + 4, &version, 2);
-    memcpy(bytes.data() + 6, &size, 2);
-    const uint32_t c = fnv(bytes.data(), size - 4);
-    memcpy(bytes.data() + size - 4, &c, 4);
-    return eepromWith(bytes.data(), bytes.size());
-}
-
 TEST(ConfigRecord, headerChecks)
 {
     ApplicationConfigData out;
-    const uint32_t magic = sealConfig(sample()).magic;
-    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 472).data(), 512, out), ConfigLoadResult::Valid);
-    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 472).data(), 100, out), ConfigLoadResult::Defaults); // buffer too short
-    EXPECT_EQ(loadConfig(recordWithHeader(magic + 1, 5, 472).data(), 512, out), ConfigLoadResult::Defaults);
-    EXPECT_EQ(loadConfig(recordWithHeader(magic, 1, 472).data(), 512, out), ConfigLoadResult::Defaults);
-    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 116).data(), 512, out), ConfigLoadResult::Defaults); // too short
-    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 474).data(), 512, out), ConfigLoadResult::Defaults); // not 4-aligned
-    EXPECT_EQ(loadConfig(recordWithHeader(magic, 5, 468).data(), 512, out), ConfigLoadResult::Migrated); // current version, other size
+    EXPECT_EQ(loadConfig(recordWithHeader(sample(), MAGIC, 5, 472).data(), 512, out), ConfigLoadResult::Valid);
+    EXPECT_EQ(loadConfig(recordWithHeader(sample(), MAGIC, 5, 472).data(), 100, out), ConfigLoadResult::Defaults); // buffer too short
+    EXPECT_EQ(loadConfig(recordWithHeader(sample(), MAGIC + 1, 5, 472).data(), 512, out), ConfigLoadResult::Defaults);
+    EXPECT_EQ(loadConfig(recordWithHeader(sample(), MAGIC, 1, 472).data(), 512, out), ConfigLoadResult::Defaults);
+    EXPECT_EQ(loadConfig(recordWithHeader(sample(), MAGIC, 5, 116).data(), 512, out), ConfigLoadResult::Defaults); // too short
+    EXPECT_EQ(loadConfig(recordWithHeader(sample(), MAGIC, 5, 474).data(), 512, out), ConfigLoadResult::Defaults); // not 4-aligned
+    EXPECT_EQ(loadConfig(recordWithHeader(sample(), MAGIC, 5, 468).data(), 512, out), ConfigLoadResult::Migrated); // current version, other size
     EXPECT_STREQ(out.wifi.ssid, "HomeNet");
 }
 
@@ -448,16 +421,7 @@ TEST(ConfigRecord, version4RecordKeepsItsNetworkAndHasNoMore)
     // version 4: the record up to driftPpm (180 bytes)
     ApplicationConfigData d = sample();
     d.driftPpm = 12.5f;
-    StoredConfig rec = sealConfig(d);
-    std::vector<uint8_t> bytes(180);
-    memcpy(bytes.data(), &rec, 176);
-    const uint16_t version = 4, size = 180;
-    memcpy(bytes.data() + 4, &version, 2);
-    memcpy(bytes.data() + 6, &size, 2);
-    const uint32_t c = fnv(bytes.data(), 176);
-    memcpy(bytes.data() + 176, &c, 4);
-
-    std::vector<uint8_t> e = eepromWith(bytes.data(), bytes.size());
+    auto e = recordWithHeader(d, MAGIC, 4, 180);
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_FLOAT_EQ(out.driftPpm, 12.5f);

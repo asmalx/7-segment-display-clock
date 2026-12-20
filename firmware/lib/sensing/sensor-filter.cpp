@@ -44,7 +44,6 @@ bool SensorFilter::add(float sample)
 {
     if (isnan(sample) || sample < minValid || sample > maxValid)
     {
-        rejectedCount++;
         addFailure();
         return false;
     }
@@ -61,10 +60,7 @@ bool SensorFilter::add(float sample)
     // far from the current value: a spike, or the start of a real change
     pending[pendingCount++] = sample;
     if (pendingCount < CONFIRM_SAMPLES)
-    {
-        rejectedCount++;
         return false;
-    }
 
     // the outlying samples must agree with each other to count as a change
     const float m = medianOf(pending, pendingCount);
@@ -79,7 +75,6 @@ bool SensorFilter::add(float sample)
         for (uint8_t i = 1; i < pendingCount; i++)
             pending[i - 1] = pending[i];
         pendingCount--;
-        rejectedCount++;
         return false;
     }
 

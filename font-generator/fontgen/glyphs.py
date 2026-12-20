@@ -25,7 +25,7 @@ def measure(font, char: str) -> tuple[int, int, int, int]:
     inside, as in '"' or '=', count). left and top are relative to the
     drawing position. (0, 0, 0, 0) for a character without ink.
     """
-    size = int(getattr(font, "size", 64))
+    size = int(font.size)
     margin = 2 * size + 8  # room for glyphs that reach left of or above the origin
     image = Image.new("L", (4 * size + 16, 4 * size + 16), color=0)
     ImageDraw.Draw(image).text((margin, margin), char, font=font, fill=255)

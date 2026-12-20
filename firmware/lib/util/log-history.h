@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <string.h>
 
 /*
 Keeps the newest log lines in a fixed buffer (no heap, no Arduino).
@@ -12,19 +13,9 @@ template <size_t CAPACITY>
 class LogHistory
 {
 public:
-    LogHistory() { clear(); }
-
-    void clear()
-    {
-        length = 0;
-        buffer[0] = '\0';
-    }
-
     void append(const char *line)
     {
-        size_t incoming = 0;
-        while (line[incoming] != '\0')
-            incoming++;
+        size_t incoming = strlen(line);
 
         if (incoming >= CAPACITY)
         {
@@ -37,8 +28,7 @@ public:
         if (length + incoming > CAPACITY)
             dropOldest(length + incoming - CAPACITY);
 
-        for (size_t i = 0; i < incoming; i++)
-            buffer[length + i] = line[i];
+        memcpy(buffer + length, line, incoming);
         length += incoming;
         buffer[length] = '\0';
     }
@@ -47,8 +37,8 @@ public:
     size_t size() const { return length; }
 
 private:
-    char buffer[CAPACITY + 1];
-    size_t length;
+    char buffer[CAPACITY + 1] = "";
+    size_t length = 0;
 
     // removes at least `bytes` from the start, cut at a line end if possible
     void dropOldest(size_t bytes)
@@ -57,8 +47,7 @@ private:
         while (cut < length && buffer[cut - 1] != '\n')
             cut++;
 
-        for (size_t i = cut; i <= length; i++) // includes the terminating 0
-            buffer[i - cut] = buffer[i];
+        memmove(buffer, buffer + cut, length - cut + 1); // with the terminating 0
         length -= cut;
     }
 };

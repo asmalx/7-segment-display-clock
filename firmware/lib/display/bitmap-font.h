@@ -47,7 +47,6 @@ public:
     // width of the symbol in pixels
     uint8_t getSymbolWidth(char c) override;
 
-    uint8_t getSymbolsHeight(char c) override;
 
     /*
     Draws the symbol with its top left corner at (xPos, yPos) into arr.

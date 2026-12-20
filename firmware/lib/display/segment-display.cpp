@@ -121,6 +121,13 @@ uint16_t SegmentDisplayDriver::textWidth(const char *str, IFont *font, uint8_t s
   return width;
 }
 
+uint8_t SegmentDisplayDriver::fitSpacing(const char *str, IFont *font, uint8_t spacing, uint16_t width)
+{
+  while (spacing > 1 && textWidth(str, font, spacing) > width)
+    spacing--;
+  return spacing;
+}
+
 // puts a text, (xPos, yPos) - top left corner in pixels
 void SegmentDisplayDriver::putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels)
 {

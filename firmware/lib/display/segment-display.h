@@ -92,6 +92,10 @@ public:
     // width in pixels of str drawn with font and spacing (no spacing after the last symbol)
     static uint16_t textWidth(const char *str, IFont *font, uint8_t spacingPixels);
 
+    // the spacing from `spacing` down to 1 at which str fits in `width` pixels
+    // (1 if it never fits): proportional digits make some times wider
+    static uint8_t fitSpacing(const char *str, IFont *font, uint8_t spacing, uint16_t width);
+
     void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
     void setPixel(uint8_t xPos, uint8_t yPos, bool set);
 

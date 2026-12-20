@@ -65,7 +65,6 @@ TEST_F(FontTest, widthsFromByteCount)
 {
     EXPECT_EQ(font.getSymbolWidth('!'), 2);
     EXPECT_EQ(font.getSymbolWidth('"'), 3);
-    EXPECT_EQ(font.getSymbolsHeight('!'), 9);
 }
 
 TEST_F(FontTest, drawsEveryRowAndColumn)
@@ -183,7 +182,7 @@ TEST(RealFonts, digitsAreDrawnInFullWidth)
     EXPECT_TRUE(font1.drawSymbol('8', 3, 0, 127, 35, area.data()));
 }
 
-// main.cpp: putClockText() lowers the spacing from 4 until the text fits
+// main.cpp drawClock(): fitSpacing() from 4 down until the time fits
 TEST(RealFonts, everyClockTimeFitsTheDisplay)
 {
     Font font1(fontBitmap1, fontOffsets1, 33);
@@ -192,9 +191,7 @@ TEST(RealFonts, everyClockTimeFitsTheDisplay)
         for (int m = 0; m < 60; m++)
         {
             snprintf(text, sizeof(text), "%02d:%02d", h, m);
-            uint8_t spacing = 4;
-            while (spacing > 1 && SegmentDisplayDriver::textWidth(text, &font1, spacing) > 128)
-                spacing--;
+            const uint8_t spacing = SegmentDisplayDriver::fitSpacing(text, &font1, 4, 128);
             ASSERT_LE(SegmentDisplayDriver::textWidth(text, &font1, spacing), 128) << text;
             ASSERT_GE(spacing, 3) << text;
         }

@@ -58,7 +58,6 @@ class SolidFont : public IFont
 public:
     SolidFont(uint8_t w, uint8_t h) : width(w), height(h) {}
 
-    uint8_t getSymbolsHeight(char) override { return height; }
     uint8_t getSymbolWidth(char) override { return width; }
 
     bool drawSymbol(char, uint8_t xPos, uint8_t yPos, uint8_t xMax, uint8_t yMax, uint8_t *arr) override
@@ -430,6 +429,14 @@ TEST(SegmentDisplayDriverText, textWidthAddsSpacingBetweenSymbols)
     EXPECT_EQ(SegmentDisplayDriver::textWidth("", &font, 2), 0);
     EXPECT_EQ(SegmentDisplayDriver::textWidth("A", &font, 2), 4);
     EXPECT_EQ(SegmentDisplayDriver::textWidth("ABC", &font, 2), 4 * 3 + 2 * 2);
+}
+
+TEST(SegmentDisplayDriverText, fitSpacingLowersTheSpacingUntilTheTextFits)
+{
+    SolidFont font(4, 6); // "ABC": 12 px + 2 spacings
+    EXPECT_EQ(SegmentDisplayDriver::fitSpacing("ABC", &font, 4, 20), 4); // 20 px: fits
+    EXPECT_EQ(SegmentDisplayDriver::fitSpacing("ABC", &font, 4, 17), 2); // 18 too wide, 16 fits
+    EXPECT_EQ(SegmentDisplayDriver::fitSpacing("ABC", &font, 4, 10), 1); // never fits: 1
 }
 
 int main(int argc, char **argv)

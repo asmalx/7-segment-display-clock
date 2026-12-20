@@ -32,8 +32,6 @@ public:
     float value() const;
     bool isValid() const;
 
-    uint32_t rejected() const { return rejectedCount; }
-
 private:
     float minValid, maxValid, maxStep;
 
@@ -46,7 +44,6 @@ private:
     uint8_t pendingCount = 0;
 
     uint8_t failures = 0;
-    uint32_t rejectedCount = 0;
 
     float median() const;
     void push(float sample);

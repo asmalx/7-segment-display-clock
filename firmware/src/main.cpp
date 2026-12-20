@@ -180,9 +180,7 @@ void drawClock(const tm &t)
   const String text = known ? hhmm(t) : String("--:--");
 
   const uint16_t displayWidth = displayDriver.displayPixelsWidth();
-  uint8_t spacing = 4;
-  while (spacing > 1 && SegmentDisplayDriver::textWidth(text.c_str(), &font1, spacing) > displayWidth)
-    spacing--;
+  const uint8_t spacing = SegmentDisplayDriver::fitSpacing(text.c_str(), &font1, 4, displayWidth);
   const uint16_t width = SegmentDisplayDriver::textWidth(text.c_str(), &font1, spacing);
   const uint8_t x = width < displayWidth ? (displayWidth - width) / 2 : 0;
   displayDriver.putText(text.c_str(), &font1, x, 0, spacing);
@@ -232,16 +230,16 @@ void drawValue(const char *label, float value, bool decimals, const char *unit)
   displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
 }
 
-// a JSON number, null for NaN (unknown)
-static void jsonNumber(String &out, float value, uint8_t decimals)
+// a JSON number with 1 decimal, null for NaN (unknown)
+static void jsonNumber(String &out, float value)
 {
   if (isnan(value))
     out += "null";
   else
-    out += String(value, (unsigned)decimals);
+    out += String(value, 1);
 }
 
-static void jsonHistory(String &out, const char *name, float EnvSample::*field, uint8_t decimals)
+static void jsonHistory(String &out, const char *name, float EnvSample::*field)
 {
   const auto &history = sensor.getHistory();
   out += '"';
@@ -251,7 +249,7 @@ static void jsonHistory(String &out, const char *name, float EnvSample::*field, 
   {
     if (i > 0)
       out += ',';
-    jsonNumber(out, history.at(i).*field, decimals);
+    jsonNumber(out, history.at(i).*field);
   }
   out += ']';
 }
@@ -298,16 +296,16 @@ String statusJson()
   // driftHours: the measurement baseline, null while the stored value is used
   const DriftEstimator &drift = timeKeeper.driftEstimate();
   out += ",\"driftPpm\":";
-  jsonNumber(out, timeKeeper.driftPpm(), 1);
+  jsonNumber(out, timeKeeper.driftPpm());
   out += ",\"driftHours\":";
-  jsonNumber(out, drift.hasEstimate() ? drift.baselineHours() : NAN, 1);
+  jsonNumber(out, drift.hasEstimate() ? drift.baselineHours() : NAN);
 
   out += ",\"temperature\":";
-  jsonNumber(out, sensor.getTemperature(), 1);
+  jsonNumber(out, sensor.getTemperature());
   out += ",\"humidity\":";
-  jsonNumber(out, sensor.getHumidity(), 1);
+  jsonNumber(out, sensor.getHumidity());
   out += ",\"pressure\":";
-  jsonNumber(out, sensor.getPressure(), 1);
+  jsonNumber(out, sensor.getPressure());
 
   out += ",\"rssi\":";
   out += WiFi.RSSI();
@@ -316,11 +314,11 @@ String statusJson()
 
   // 64 samples, 22.5 min apart, oldest first
   out += ",\"history\":{";
-  jsonHistory(out, "t", &EnvSample::temperature, 1);
+  jsonHistory(out, "t", &EnvSample::temperature);
   out += ',';
-  jsonHistory(out, "h", &EnvSample::humidity, 1);
+  jsonHistory(out, "h", &EnvSample::humidity);
   out += ',';
-  jsonHistory(out, "p", &EnvSample::pressure, 1);
+  jsonHistory(out, "p", &EnvSample::pressure);
   out += "}}";
   return out;
 }
