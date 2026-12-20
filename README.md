@@ -444,7 +444,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 | Sensor views | Temperature, humidity and pressure with font 2. |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
-| Web UI | Start page with live values and 24 h charts, JSON API, log page. Settings page: time zone, brightness, night dimming, view durations, location. |
+| Web UI | Start page with live values and 24 h charts, JSON API, log page. Settings page: time zone, brightness, night dimming, view durations. |
 | Storage | Wi-Fi and settings in EEPROM (flash). |
 | Platforms | ESP8266 and ESP32 from one code base. |
 
@@ -490,7 +490,7 @@ flowchart TB
 | `EnvSensorAHT20BMP280` | `env-sensor.*` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
 | `WifiPortal` | `wifi-portal.*` | Wi-Fi station/AP mode, HTTP server, mDNS. |
-| `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and location in EEPROM with checksum. Validates input. |
+| `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and display settings in EEPROM with checksum. Validates input. |
 | `Logger` | `logger.h` | Serial log, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
 
 ### 7.3 Display driver API
@@ -601,8 +601,8 @@ sequenceDiagram
 | AP | `/setup` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
 | Station | `/` | GET | Start page: time, sensor values, time source, drift, Wi-Fi signal, uptime, 24 h charts. Refreshes every 5 s. |
 | Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `history` has 64 samples, 22.5 min apart, oldest first). |
-| Station | `/status` | GET | Time, time source, last NTP sync, drift, saved location and the log history (plain text). |
-| Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations, location. POST checks all values and saves them; nothing is saved if one is invalid. |
+| Station | `/status` | GET | Time, time source, last NTP sync, drift and the log history (plain text). |
+| Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations. POST checks all values and saves them; nothing is saved if one is invalid. |
 
 ### 7.8 Stored settings (EEPROM)
 
@@ -615,9 +615,7 @@ The settings are one record with a header and a checksum at its end:
 | 6 | 2 | Record size (180) | |
 | 8 | 33 | Wi-Fi SSID (up to 32 bytes, UTF-8) | v2 |
 | 41 | 64 | Wi-Fi password | v2 |
-| 105 | 3 | (padding) | v2 |
-| 108 | 4 | Weather latitude (`float`) | v2 |
-| 112 | 4 | Weather longitude (`float`) | v2 |
+| 105 | 11 | (reserved: padding and an old, unused location) | v2 |
 | 116 | 48 | Time zone (POSIX TZ rule) | v3 |
 | 164 | 1 | Brightness, day (0–15) | v3 |
 | 165 | 1 | Brightness, night (0–15) | v3 |
@@ -642,13 +640,11 @@ Input checks in the web UI:
 |---|---|
 | SSID | 1–32 bytes of UTF-8 (a Cyrillic letter is 2 bytes), no control characters |
 | Password | Empty (open network) or 8–63 printable characters |
-| Latitude, longitude | Decimal degrees (`.` or `,`), −90…90 and −180…180 |
 | Time zone | POSIX TZ rule, 3–47 characters: a zone name and an offset at least |
 | Brightness | 0–15 |
 | Night hours | 0–23; the same hour twice turns night brightness off |
 | View seconds | 0–255 (0 = view not shown); at least one view above 0 |
 
-> Latitude and longitude are stored, but the firmware does not use them yet (weather is planned).
 
 ### 7.9 Time keeping
 
@@ -933,7 +929,6 @@ python3 docs/make_images.py .
 ### 12.2 Roadmap
 
 - [ ] Port to Arduino-ESP32 3.x (new timer API).
-- [ ] Weather view (location is already stored).
 - [x] 24 h sensor charts on the start page.
 - [x] Brightness control on the web page, with night dimming.
 - [x] Time zone setting in the web UI.

@@ -14,8 +14,6 @@ static ApplicationConfigData sample()
     configDefaults(d);
     strcpy(d.ssid, "HomeNet");
     strcpy(d.password, "secret123");
-    d.weatherLat = 50.45f;
-    d.weatherLon = 30.52f;
     return d;
 }
 
@@ -133,8 +131,6 @@ TEST(ConfigRecord, roundTrip)
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Valid);
     EXPECT_STREQ(out.ssid, "HomeNet");
     EXPECT_STREQ(out.password, "secret123");
-    EXPECT_FLOAT_EQ(out.weatherLat, 50.45f);
-    EXPECT_FLOAT_EQ(out.weatherLon, 30.52f);
 }
 
 // a new chip: all 0xFF. The old firmware took that as a network name.
@@ -145,7 +141,6 @@ TEST(ConfigRecord, blankEepromGivesDefaults)
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
     EXPECT_STREQ(out.ssid, "");
     EXPECT_STREQ(out.password, "");
-    EXPECT_FLOAT_EQ(out.weatherLat, 0.0f);
 }
 
 TEST(ConfigRecord, zeroEepromGivesDefaults)
@@ -178,7 +173,6 @@ TEST(ConfigRecord, unversionedLayoutIsMigrated)
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_STREQ(out.ssid, "HomeNet");
     EXPECT_STREQ(out.password, "secret123");
-    EXPECT_FLOAT_EQ(out.weatherLat, 50.45f);
 }
 
 TEST(ConfigRecord, version1RecordIsMigrated)
@@ -190,20 +184,19 @@ TEST(ConfigRecord, version1RecordIsMigrated)
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_STREQ(out.ssid, "HomeNet");
     EXPECT_STREQ(out.password, "secret123");
-    EXPECT_FLOAT_EQ(out.weatherLon, 30.52f);
 }
 
 TEST(ConfigRecord, damagedVersion1RecordIsNotTrusted)
 {
     OldRecordV1 rec = sealV1(oldSample());
-    rec.data.weatherLat = 1.0f; // checksum no longer matches
+    rec.data.password[0] ^= 1; // checksum no longer matches
     auto e = eepromWith(&rec, sizeof(rec));
 
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Defaults);
 }
 
-TEST(ConfigRecord, legacyWithGarbageLocationKeepsWiFi)
+TEST(ConfigRecord, legacyWithGarbageInTheOldLocationKeepsWiFi)
 {
     OldData legacy = oldSample();
     legacy.weatherLat = NAN;
@@ -213,8 +206,6 @@ TEST(ConfigRecord, legacyWithGarbageLocationKeepsWiFi)
     ApplicationConfigData out;
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_STREQ(out.ssid, "HomeNet");
-    EXPECT_FLOAT_EQ(out.weatherLat, 0.0f);
-    EXPECT_FLOAT_EQ(out.weatherLon, 0.0f);
 }
 
 TEST(ConfigRecord, unterminatedStringsAreRejected)
@@ -243,8 +234,6 @@ TEST(ConfigRecord, version2RecordKeepsItsFieldsAndGetsNewDefaults)
     EXPECT_EQ(loadConfig(e.data(), e.size(), out), ConfigLoadResult::Migrated);
     EXPECT_STREQ(out.ssid, "Дім");
     EXPECT_STREQ(out.password, "secret123");
-    EXPECT_FLOAT_EQ(out.weatherLat, 50.45f);
-    EXPECT_FLOAT_EQ(out.weatherLon, 30.52f);
 
     // the 0xFF bytes after the old record are not read as new fields
     ApplicationConfigData defaults;
@@ -386,9 +375,6 @@ TEST(ConfigValidation, settingsError)
     strcpy(d.timeZone, "");
     EXPECT_NE(settingsError(d), nullptr);
     d = sample();
-    d.weatherLat = 91.0f;
-    EXPECT_NE(settingsError(d), nullptr);
-    d = sample();
     memset(d.viewSeconds, 0, sizeof(d.viewSeconds));
     EXPECT_NE(settingsError(d), nullptr);
     d.viewSeconds[VIEW_PRESSURE] = 1;
@@ -470,33 +456,6 @@ TEST(ConfigValidation, password)
     EXPECT_FALSE(isValidPassword("1234567"));
     EXPECT_FALSE(isValidPassword(std::string(64, 'p').c_str()));
     EXPECT_FALSE(isValidPassword("tab\there1"));
-}
-
-TEST(ConfigValidation, location)
-{
-    EXPECT_TRUE(isValidLocation(0, 0));
-    EXPECT_TRUE(isValidLocation(-90, 180));
-    EXPECT_FALSE(isValidLocation(90.1f, 0));
-    EXPECT_FALSE(isValidLocation(0, -180.1f));
-    EXPECT_FALSE(isValidLocation(NAN, 0));
-}
-
-TEST(ConfigValidation, parseCoordinate)
-{
-    float v = 0;
-    EXPECT_TRUE(parseCoordinate("50.45", v));
-    EXPECT_NEAR(v, 50.45f, 1e-4);
-    EXPECT_TRUE(parseCoordinate("-3.7", v));
-    EXPECT_NEAR(v, -3.7f, 1e-4);
-    EXPECT_TRUE(parseCoordinate(" 30,52 ", v)); // comma from some keyboards
-    EXPECT_NEAR(v, 30.52f, 1e-4);
-    EXPECT_TRUE(parseCoordinate("+12", v));
-    EXPECT_FLOAT_EQ(v, 12.0f);
-
-    // String::toFloat() made all of these 0, a valid location
-    const char *bad[] = {"", " ", "abc", "1.2.3", "12abc", "-", ".", "nan", "1e5", "1 2"};
-    for (const char *t : bad)
-        EXPECT_FALSE(parseCoordinate(t, v)) << '"' << t << '"';
 }
 
 int main(int argc, char **argv)
