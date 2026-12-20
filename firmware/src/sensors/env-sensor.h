@@ -66,8 +66,6 @@ public:
     float getHumidity()    { return humidity.value(); }
     float getPressure()    { return pressure.value(); }
 
-    bool isAhtReady() const { return ahtReady; }
-    bool isBmpReady() const { return bmpReady; }
 
     // samples of the last 24 hours, at(0) is the oldest
     const RingHistory<EnvSample, HISTORY> &getHistory() const { return history; }

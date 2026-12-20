@@ -12,7 +12,7 @@
 /*
 The display as a bitmap of 128 x 36 pixels (4 x 6 pixels per digit).
 
-Drawing (putText, setPixel, putDigit) only changes the buffers. update()
+Drawing (putText, setPixel) only changes the buffers. update()
 encodes the bitmap into one segment byte per digit, in the order of the
 MAX7219 chain (see encodeDigitPos), and sends the frame.
 */
@@ -20,15 +20,11 @@ MAX7219 chain (see encodeDigitPos), and sends the frame.
 class SegmentDisplayDriver
 {
 private:
-    uint8_t digitsWidth = BLOCKS_HORIZONTAL * BLOCK_COLS;
-    uint16_t pixelsWidth = digitsWidth * PIXELS_COLS;
-    uint16_t pixelsHeight = BLOCKS_VERTICAL * BLOCK_ROWS * PIXELS_ROWS;
+    static constexpr uint16_t pixelsWidth = BLOCKS_HORIZONTAL * BLOCK_COLS * PIXELS_COLS;
+    static constexpr uint16_t pixelsHeight = BLOCKS_VERTICAL * BLOCK_ROWS * PIXELS_ROWS;
 
     // what the application draws: one byte per virtual pixel
     uint8_t bitmapBuffer[BLOCKS_HORIZONTAL * BLOCKS_VERTICAL * BLOCK_COLS * BLOCK_ROWS * PIXELS_ROWS * PIXELS_COLS];
-
-    // raw segments set with putDigit(), ORed over the encoded bitmap
-    uint8_t digitOverlay[DIGITS_COUNT];
 
     // what the chips get: one segment byte per digit, in chain order
     uint8_t rawBuffer[DIGITS_COUNT];
@@ -66,7 +62,7 @@ private:
     // Decode digit position in raw buffer based on row and column
     uint8_t encodeDigitPos(uint8_t row, uint8_t col);
 
-    // rebuilds rawBuffer from bitmapBuffer and digitOverlay
+    // rebuilds rawBuffer from bitmapBuffer
     void flush();
 
     // write one register with the same value to all chips
@@ -97,12 +93,9 @@ public:
     static uint16_t textWidth(const char *str, IFont *font, uint8_t spacingPixels);
 
     void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
-    void putDigit(uint8_t digitValue, uint8_t iPos, uint8_t jPos);
     void setPixel(uint8_t xPos, uint8_t yPos, bool set);
 
     uint16_t displayPixelsWidth() { return pixelsWidth; }
-    uint16_t displayPixelsHeight() { return pixelsHeight; }
-    uint8_t displayDigitsWidth() { return digitsWidth; }
 
     friend class SegmentDisplayDriverTest;
 };

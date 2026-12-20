@@ -10,7 +10,8 @@
 
 #include "logger.h"
 #include "settings/application-config.h"
-#include "network/wifi-portal.h"
+#include "network/wifi-link.h"
+#include "web/web-ui.h"
 #include "sensors/env-sensor.h"
 
 #include "time/clock.h"
@@ -27,7 +28,6 @@ SegmentDisplayDriver displayDriver = SegmentDisplayDriver(&chipDriver);
 
 Logger logger;
 ApplicationConfig config;
-WifiPortal portal(config, logger);
 HardwareClock clk;
 NtpTimeSource ntp;
 TimeKeeper timeKeeper(clk, ntp);
@@ -43,8 +43,10 @@ void drawClock(const tm &t);
 void drawValue(const char *label, float value, bool decimals, const char *unit);
 void updateBrightness(const tm &t);
 void saveDrift();
-String timeStatus();
 String statusJson();
+
+WifiLink wifi(config, logger);
+WebUi web(config, logger, statusJson);
 
 static String hhmm(const tm &t)
 {
@@ -77,9 +79,7 @@ void setup()
   else
     logger.warn("Time unknown until the first NTP sync");
 
-  portal.setTimeStatusProvider(timeStatus);
-  portal.setStatusJsonProvider(statusJson);
-  portal.initialize();
+  web.begin(wifi.begin());
 
   // non-blocking: the SDK syncs in the background when Wi-Fi is up
   ntp.begin(config.get().timeZone, NTP_SERVER);
@@ -89,7 +89,8 @@ void setup()
 
 void loop()
 {
-  portal.loop();
+  wifi.loop();
+  web.loop();
 
   // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
   if (timeKeeper.loop(millis()))
@@ -203,52 +204,6 @@ void drawValue(const char *label, float value, bool decimals, const char *unit)
   displayDriver.putText(text.c_str(), &font2, 0, 0, 3);
 }
 
-String timeStatus()
-{
-  String out = "Time: ";
-  out += timeKeeper.isTimeKnown() ? hhmm(clk.getTime()) : String("unknown");
-  out += "\nTime source: ";
-  switch (timeKeeper.state())
-  {
-  case TimeKeeper::State::Synced:
-    out += "NTP";
-    break;
-  case TimeKeeper::State::Restored:
-    out += "restored after reset, not synced yet";
-    break;
-  default:
-    out += "none (no NTP sync since power-on)";
-  }
-  out += "\nLast NTP sync: ";
-  if (timeKeeper.hasSynced())
-  {
-    out += timeKeeper.secondsSinceSync(millis()) / 60;
-    out += " min ago";
-  }
-  else
-  {
-    out += "never";
-  }
-  out += "\nRejected NTP results: ";
-  out += timeKeeper.rejectedSamples();
-  out += "\nClock drift: ";
-  const DriftEstimator &drift = timeKeeper.driftEstimate();
-  if (drift.hasEstimate())
-  {
-    out += String(drift.ppm(), 1);
-    out += " ppm (measured over ";
-    out += String(drift.baselineHours(), 1);
-    out += " h)";
-  }
-  else
-  {
-    out += String(timeKeeper.driftPpm(), 1);
-    out += " ppm (stored; a new measurement needs 12 h of NTP syncs)";
-  }
-  out += ", + = the clock runs fast\n";
-  return out;
-}
-
 // a JSON number, null for NaN (unknown)
 static void jsonNumber(String &out, float value, uint8_t decimals)
 {
@@ -309,11 +264,15 @@ String statusJson()
     out += timeKeeper.secondsSinceSync(millis()) / 60;
   else
     out += "null";
+  out += ",\"rejectedSyncs\":";
+  out += timeKeeper.rejectedSamples();
 
+  // driftHours: the measurement baseline, null while the stored value is used
+  const DriftEstimator &drift = timeKeeper.driftEstimate();
   out += ",\"driftPpm\":";
   jsonNumber(out, timeKeeper.driftPpm(), 1);
-  out += ",\"driftMeasured\":";
-  out += timeKeeper.driftEstimate().hasEstimate() ? "true" : "false";
+  out += ",\"driftHours\":";
+  jsonNumber(out, drift.hasEstimate() ? drift.baselineHours() : NAN, 1);
 
   out += ",\"temperature\":";
   jsonNumber(out, sensor.getTemperature(), 1);

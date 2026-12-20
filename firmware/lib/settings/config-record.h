@@ -53,7 +53,7 @@ StoredConfig sealConfig(const ApplicationConfigData &data);
 
 enum class ConfigLoadResult : uint8_t {
     Valid,     // record intact
-    Migrated,  // older format (an older or version 1 record, or no header at all), accepted
+    Migrated,  // an older, shorter record (version 2 or later), accepted
     Defaults,  // blank or damaged: defaults used
 };
 

@@ -461,7 +461,8 @@ flowchart TB
     subgraph Services
         clk["HardwareClock<br/>clock.*"]
         env["EnvSensorAHT20BMP280<br/>env-sensor.*"]
-        net["WifiPortal<br/>wifi-portal.*"]
+        net["WifiLink<br/>wifi-link.*"]
+        web["WebUi<br/>web-ui.*"]
         cfg["ApplicationConfig<br/>application-config.*"]
         log["Logger<br/>logger.h"]
     end
@@ -469,12 +470,14 @@ flowchart TB
     main --> clk
     main --> env
     main --> net
+    main --> web
     sdd --> font
     sdd --> max
     max --> spi[("SPI bus")]
     env --> i2c[("I²C bus")]
     net --> cfg
-    net --> log
+    web --> cfg
+    web --> log
     cfg --> eeprom[("EEPROM")]
 ```
 
@@ -489,7 +492,8 @@ flowchart TB
 | RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory. Restored only after a software, watchdog or crash reset. |
 | `EnvSensorAHT20BMP280` | `env-sensor.*` | Reads sensors, finds and re-initializes them, 24 h history (64 points, oldest first, `ring-history.h`). |
 | `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
-| `WifiPortal` | `wifi-portal.*` | Wi-Fi station/AP mode, HTTP server, mDNS. |
+| `WifiLink` | `network/wifi-link.*` | Station mode, or the setup access point while the stored network is retried. |
+| `WebUi` | `web/web-ui.*`, `web/dashboard-page.h` | HTTP server and pages, mDNS. |
 | `ApplicationConfig` | `application-config.*`, `config-record.*` | Stores Wi-Fi and display settings in EEPROM with checksum. Validates input. |
 | `Logger` | `logger.h` | Serial log, keeps the last 5 KB of whole lines for the web UI (fixed buffer, `log-history.h`). |
 
@@ -504,12 +508,11 @@ Drawing methods change only memory. Only `begin()`, `configure()`, `setBrightnes
 | `configure()` | Sends the 5 control registers to all chips. |
 | `setBrightness(0..15)` | Sets register `0x0A` on all chips. The value is kept for all later frames. Values above 15 become 15. |
 | `getBrightness()` | Returns the current brightness. |
-| `clear()` | Clears the bitmap and all digits set with `putDigit()` (no SPI transfer). |
+| `clear()` | Clears the bitmap (no SPI transfer). |
 | `putText(str, font, x, y, spacing)` | Draws text at pixel (x, y). Spacing in pixels between glyphs. Text that goes past the right edge is cut. |
 | `setPixel(x, y, on)` | Sets one virtual pixel (0–127, 0–35). Pixels outside the display are ignored. |
-| `putDigit(value, row, col)` | ORs a raw segment byte into one digit (row 0–5, col 0–31). The value stays until `clear()`. |
 | `update()` | Sends one frame: the 5 control registers, then the 8 digit registers. |
-| `displayPixelsWidth()` / `displayPixelsHeight()` | Return 128 / 36. |
+| `displayPixelsWidth()` | Returns 128. |
 
 > **Self-repair:** each `update()` sends all control registers again. If noise on the chain corrupts a register (for example scan limit, intensity or shutdown), the next frame repairs it. This takes approx. 4 ms per frame.
 
@@ -519,7 +522,6 @@ Drawing methods change only memory. Only `begin()`, `configure()`, `setBrightnes
 displayDriver.clear();
 displayDriver.putText("12:34", &font1, 3, 0, 4);          // big clock text
 displayDriver.setPixel(0, 34, true);                      // one dot on the bottom row
-displayDriver.putDigit(0x80, 5, 31);                      // decimal point, bottom-right digit
 displayDriver.update();                                   // send to the display
 ```
 
@@ -574,7 +576,7 @@ sequenceDiagram
     alt No Wi-Fi stored or connect fails (15 s)
         C->>C: Start access point "ClockSetup"<br/>(retry the stored network: 15 s every 2 min,<br/>not while a phone is connected)
         P->>C: Connect to "ClockSetup" (password 11111111)
-        P->>C: Open http://192.168.4.1/setup
+        P->>C: Open http://192.168.4.1/
         P->>C: Send SSID and password
         C->>C: Save to EEPROM, restart
     end
@@ -588,7 +590,7 @@ sequenceDiagram
 1. Power on the clock. The display shows `WiFi`.
 2. If no network is stored, the clock starts the access point `ClockSetup`.
 3. Connect your phone to `ClockSetup`. The password is `11111111`.
-4. Open `http://192.168.4.1/setup`.
+4. Open `http://192.168.4.1/`.
 5. Enter the SSID and password of your network. Push **Save**.
 6. The clock restarts and connects to your network.
 7. Open `http://clock.local/` (or the IP address from the serial log).
@@ -597,11 +599,10 @@ sequenceDiagram
 
 | Mode | Path | Method | Function |
 |---|---|---|---|
-| AP | `/` | GET | Link to the setup page. |
-| AP | `/setup` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
+| AP | `/` | GET, POST | GET: Wi-Fi form. POST with `s=<ssid>&p=<password>`: checks the values, saves and restarts. |
 | Station | `/` | GET | Start page: time, sensor values, time source, drift, Wi-Fi signal, uptime, 24 h charts. Refreshes every 5 s. |
 | Station | `/api/status` | GET | The same data as JSON (unknown values are `null`; `history` has 64 samples, 22.5 min apart, oldest first). |
-| Station | `/status` | GET | Time, time source, last NTP sync, drift and the log history (plain text). |
+| Station | `/status` | GET | Log history (plain text). |
 | Station | `/configure` | GET, POST | Settings form: time zone, day and night brightness, night hours, view durations. POST checks all values and saves them; nothing is saved if one is invalid. |
 
 ### 7.8 Stored settings (EEPROM)
@@ -631,7 +632,7 @@ New fields are only added at the end. A record from version 2 on is read by its 
 | EEPROM content at boot | Result |
 |---|---|
 | Valid record | Settings loaded. A field with an invalid value gets its default. |
-| Older format: version 2 or 3 record (120 or 176 bytes), version 1 record (31-byte SSID), or no header at all (SSID, password, location at offset 0) | Settings kept, new fields get defaults, rewritten once in the new format |
+| Older, shorter record from version 2 on (for example 120 or 176 bytes) | Settings kept, new fields get defaults, rewritten once in the new format |
 | Blank (new chip), damaged or unknown | Defaults: no Wi-Fi, so the setup access point starts |
 
 Input checks in the web UI:
@@ -853,7 +854,7 @@ pio test -e native
 | Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
-| Settings record | Blank and damaged EEPROM, any flipped bit, migration of both older formats, UTF-8 SSID up to 32 bytes, password and settings checks. |
+| Settings record | Blank and damaged EEPROM, any flipped bit, shorter records from older versions, UTF-8 SSID up to 32 bytes, password and settings checks. |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
 | AHT20 protocol | Value conversion, busy and missing sensor, CRC: every single-bit error. |
 | Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
@@ -886,7 +887,8 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   │   ├── display/             SPI driver for the MAX7219 chain
 │   │   ├── time/                250 ms timer clock, background SNTP, time snapshot in RTC memory
 │   │   ├── sensors/             AHT20 + BMP280
-│   │   ├── network/             Wi-Fi, web pages, mDNS, start page (HTML + script, in flash)
+│   │   ├── network/             Wi-Fi: station mode, setup access point
+│   │   ├── web/                 Web server, pages, start page (HTML + script, in flash)
 │   │   └── settings/            Settings in EEPROM
 │   ├── lib/                     Hardware-independent code: no Arduino, tested on the PC
 │   │   ├── display/             Bitmap → segments, chain order, display size, font drawing

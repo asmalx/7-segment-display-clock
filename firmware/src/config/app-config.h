@@ -4,7 +4,7 @@
 
 /*
 Fixed application settings. The settings on the web page (time zone,
-brightness, views, location) are stored in EEPROM; their defaults are in
+brightness, night hours, views) are stored in EEPROM; their defaults are in
 lib/settings/settings-defaults.h.
 */
 
