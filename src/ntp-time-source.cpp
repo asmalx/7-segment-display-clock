@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <time.h>
+#include <sys/time.h>
 
 #if defined(ESP8266)
 #include <coredecls.h> // settimeofday_cb()
@@ -25,11 +26,14 @@ void NtpTimeSource::begin(const char *tz, const char *server)
 #endif
 }
 
-bool NtpTimeSource::takeSyncedTime(time_t &out)
+bool NtpTimeSource::takeSyncedTime(time_t &out, uint32_t &micros)
 {
     if (!synced)
         return false;
     synced = false;
-    out = time(nullptr);
+    timeval now;
+    gettimeofday(&now, nullptr);
+    out = now.tv_sec;
+    micros = (uint32_t)now.tv_usec;
     return true;
 }

@@ -4,12 +4,13 @@
 #include <string.h>
 
 static const uint32_t CONFIG_MAGIC = 0xC10C5E77;
-static const uint16_t CONFIG_VERSION = 3;
+static const uint16_t CONFIG_VERSION = 4;
 
 // layout documented in README 7.8; same on ESP8266, ESP32 and the PC
 static_assert(offsetof(StoredConfig, data) == 8, "record layout");
 static_assert(offsetof(ApplicationConfigData, timeZone) == 108, "version 2 fields end at 108");
-static_assert(sizeof(StoredConfig) == 176, "record layout");
+static_assert(offsetof(ApplicationConfigData, driftPpm) == 164, "version 3 fields end at 164");
+static_assert(sizeof(StoredConfig) == 180, "record layout");
 static_assert(offsetof(StoredConfig, checksum) == sizeof(StoredConfig) - 4, "checksum is the last field");
 
 // the oldest record that is read by its size: version 2, 120 bytes
@@ -53,7 +54,9 @@ void configDefaults(ApplicationConfigData &out)
     out.nightFromHour = DEFAULT_NIGHT_FROM_HOUR;
     out.nightToHour = DEFAULT_NIGHT_TO_HOUR;
     memcpy(out.viewSeconds, DEFAULT_VIEW_SECONDS, sizeof(out.viewSeconds));
+    out.driftPpm = 0.0f;
 }
+
 
 StoredConfig sealConfig(const ApplicationConfigData &data)
 {
@@ -168,6 +171,11 @@ bool isValidLocation(float lat, float lon)
     return !isnan(lat) && !isnan(lon) && lat >= -90.0f && lat <= 90.0f && lon >= -180.0f && lon <= 180.0f;
 }
 
+bool isValidDrift(float ppm)
+{
+    return !isnan(ppm) && ppm >= -500.0f && ppm <= 500.0f;
+}
+
 bool isValidTimeZone(const char *tz)
 {
     if (!((tz[0] >= 'A' && tz[0] <= 'Z') || (tz[0] >= 'a' && tz[0] <= 'z') || tz[0] == '<'))
@@ -203,6 +211,8 @@ const char *settingsError(const ApplicationConfigData &d)
         return "Brightness: 0 to 15.";
     if (d.nightFromHour > 23 || d.nightToHour > 23)
         return "Night hours: 0 to 23.";
+    if (!isValidDrift(d.driftPpm))
+        return "Clock drift: -500 to 500 ppm.";
     for (uint8_t v = 0; v < VIEW_COUNT; v++)
         if (d.viewSeconds[v] > 0)
             return nullptr;
@@ -236,6 +246,8 @@ static void sanitize(ApplicationConfigData &d)
         d.nightFromHour = defaults.nightFromHour;
         d.nightToHour = defaults.nightToHour;
     }
+    if (!isValidDrift(d.driftPpm))
+        d.driftPpm = defaults.driftPpm;
     if (settingsError(d) != nullptr) // only the views can still be wrong
         memcpy(d.viewSeconds, defaults.viewSeconds, sizeof(d.viewSeconds));
 }

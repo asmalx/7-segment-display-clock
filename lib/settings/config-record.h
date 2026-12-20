@@ -33,6 +33,9 @@ struct ApplicationConfigData {
     uint8_t nightFromHour; // 0..23; from == to: no night dimming
     uint8_t nightToHour;
     uint8_t viewSeconds[VIEW_COUNT]; // 0 = view not shown
+
+    // version 4
+    float driftPpm;      // measured clock rate error, + = fast; -500..500
 };
 
 struct StoredConfig {
@@ -79,6 +82,9 @@ bool parseNumber(const char *text, uint8_t max, uint8_t &out);
 // a POSIX TZ rule such as "CET-1CEST,M3.5.0,M10.5.0/3": 3..47 characters
 // from the TZ syntax, starting with a zone name
 bool isValidTimeZone(const char *tz);
+
+// a clock rate error that a crystal can have: -500..500 ppm, not NaN
+bool isValidDrift(float ppm);
 
 // nullptr if all settings are valid, else a message for the user
 const char *settingsError(const ApplicationConfigData &d);

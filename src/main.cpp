@@ -42,6 +42,7 @@ uint8_t lastQuarter = 0;
 void drawClock(const tm &t);
 void drawValue(const char *label, float value, bool decimals, const char *unit);
 void updateBrightness(const tm &t);
+void saveDrift();
 String timeStatus();
 
 static String hhmm(const tm &t)
@@ -68,6 +69,7 @@ void setup()
   tzset();
 
   clk.initialize();
+  timeKeeper.setStoredDrift(config.get().driftPpm);
   TimeSnapshot snapshot;
   if (resetKeepsTime() && loadTimeSnapshot(snapshot) && timeKeeper.restore(snapshot))
     logger.info("Time restored after reset");
@@ -89,7 +91,10 @@ void loop()
 
   // sets the clock only from a valid NTP result; without Wi-Fi nothing changes
   if (timeKeeper.loop(millis()))
+  {
     logger.info("NTP: time synced, " + hhmm(clk.getTime()));
+    saveDrift();
+  }
 
   const tm t = clk.getTime();
 
@@ -159,6 +164,21 @@ void drawClock(const tm &t)
   }
 }
 
+// Stores a new drift estimate, for the time without network after the next
+// restart. Only a change of 2 ppm or more (0.17 s per day) is written: the
+// EEPROM is flash, with limited write cycles.
+void saveDrift()
+{
+  const DriftEstimator &drift = timeKeeper.driftEstimate();
+  if (!drift.hasEstimate() || fabs(drift.ppm() - config.get().driftPpm) < 2.0)
+    return;
+
+  ApplicationConfigData c = config.get();
+  c.driftPpm = (float)drift.ppm();
+  if (!config.update(c))
+    logger.info("Clock drift saved: " + String(drift.ppm(), 1) + " ppm");
+}
+
 // the night brightness in the night hours, if the time is known
 void updateBrightness(const tm &t)
 {
@@ -209,6 +229,20 @@ String timeStatus()
   }
   out += "\nRejected NTP results: ";
   out += timeKeeper.rejectedSamples();
-  out += "\n";
+  out += "\nClock drift: ";
+  const DriftEstimator &drift = timeKeeper.driftEstimate();
+  if (drift.hasEstimate())
+  {
+    out += String(drift.ppm(), 1);
+    out += " ppm (measured over ";
+    out += String(drift.baselineHours(), 1);
+    out += " h)";
+  }
+  else
+  {
+    out += String(timeKeeper.driftPpm(), 1);
+    out += " ppm (stored; a new measurement needs 12 h of NTP syncs)";
+  }
+  out += ", + = the clock runs fast\n";
   return out;
 }
