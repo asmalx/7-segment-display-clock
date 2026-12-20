@@ -407,9 +407,29 @@ The pins come from [`src/main.cpp`](src/main.cpp), [`src/max7219driver.cpp`](src
 | Sensor | Values | I²C address |
 |---|---|---|
 | AHT20 | Temperature, humidity | `0x38` |
-| BMP280 | Pressure (and temperature, not used) | `0x77` (fixed in code) |
+| BMP280 | Pressure (and temperature, not used) | `0x76` or `0x77` (found automatically) |
 
-> Some BMP280 boards use address `0x76`. If pressure shows a wrong value, change `bmp280.begin(0x77)` in [`src/climateSensor.cpp`](src/climateSensor.cpp).
+The firmware also accepts a BME280 on boards sold as "BMP280" (same pressure registers).
+A sensor that is not found at startup is searched again every 30 s.
+
+### 6.4 Sensor value validation
+
+Each value goes through a filter (`SensorFilter`, [`src/sensor-filter.h`](src/sensor-filter.h)) before it is shown:
+
+| Step | Temperature | Humidity | Pressure |
+|---|---|---|---|
+| Valid range (datasheet) | −40 … 85 °C | 0 … 100 % | 300 … 1100 hPa |
+| Max. change per sample (1 s) | 2 °C | 10 % | 5 hPa |
+| Output | Median of the last 9 accepted samples | same | same |
+
+| Situation | Result |
+|---|---|
+| NaN, negative or out-of-range reading | Rejected |
+| Single spike inside the range | Rejected (too far from the median) |
+| Real step change | Accepted after 5 samples in a row that agree with each other |
+| 10 failed reads in a row | Value unknown: the display shows `--` |
+
+The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 
 ---
 
@@ -468,7 +488,8 @@ flowchart TB
 | `TimeKeeper` | `time-keeper.*` | Sets the clock only from a valid NTP time or snapshot. No Arduino dependency. |
 | `NtpTimeSource` | `ntp-time-source.*` | Background SNTP, reports each completed sync. |
 | RTC store | `rtc-store.*` | Keeps a time snapshot in RTC memory over software resets. |
-| `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, 16-sample moving average, 24 h history (64 points). |
+| `EnvSensorAHT20BMP280` | `climateSensor.*`, `IClimateSensor.h` | Reads sensors, finds and re-initializes them, 24 h history (64 points). |
+| `SensorFilter` | `sensor-filter.*` | Range check, median, spike rejection, stale detection. No Arduino dependency. |
 | `EthernetClient` | `web-client.*` | Wi-Fi station/AP mode, HTTP server, mDNS, NTP. |
 | `ApplicationConfig` | `application-config.*` | Stores Wi-Fi and location in EEPROM. |
 | `SimpleSerialLogger` | `logger.*` | Serial log with color, keeps the last 5 KB for the web UI. |
@@ -519,9 +540,9 @@ The main loop runs every 50 ms.
 | View | Content | Font | Duration |
 |---|---|---|---|
 | 0 | `HH:MM` and seconds bar | font 1 | approx. 60 s |
-| 1 | `t` + temperature (°C) | font 2 | approx. 10 s |
-| 2 | `h` + humidity (%) | font 2 | approx. 10 s |
-| 3 | `p` + pressure (hPa) | font 2 | approx. 5 s |
+| 1 | `t` + temperature (°C), `t--` if unknown | font 2 | approx. 10 s |
+| 2 | `h` + humidity (%), `h--%` if unknown | font 2 | approx. 10 s |
+| 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | approx. 5 s |
 
 To change the durations, edit `viewLimits` in [`src/main.cpp`](src/main.cpp).
 
@@ -798,6 +819,7 @@ pio test -e native
 | Digit addressing | Every digit has its own buffer index. Board and chip order follow the schematic. |
 | Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. |
+| Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
 
 ### Continuous integration
 
@@ -826,6 +848,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── ntp-time-source.*        Background SNTP
 │   ├── rtc-store.*              Time snapshot in RTC memory
 │   ├── climateSensor.*          AHT20 + BMP280
+│   ├── sensor-filter.*          Sensor value validation (no Arduino dependency)
 │   ├── IClimateSensor.h         Sensor interface
 │   ├── web-client.*             Wi-Fi, web UI, NTP
 │   ├── application-config.*     EEPROM settings
