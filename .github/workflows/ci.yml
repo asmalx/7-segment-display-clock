@@ -51,15 +51,24 @@ jobs:
           path: firmware/coverage/
 
   tools:
-    name: Font tools (Python)
+    name: Font generator (Python, with coverage)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: font-generator
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "numpy<3" "pillow>=10.1"
-      - run: python -m unittest discover -s font2bitmap/tests -v
+      - run: pip install -r requirements.txt coverage==7.6.10
+      - run: coverage run -m unittest discover -s tests -t . -v
+      # fails below fail_under in .coveragerc
+      - run: coverage report
+      - name: Coverage summary
+        if: always()
+        run: |
+          { echo '### Coverage of font-generator'; echo '```'; coverage report || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   firmware:
     name: Firmware build (${{ matrix.env }})

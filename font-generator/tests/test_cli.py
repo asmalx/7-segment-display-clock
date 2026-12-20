@@ -1,0 +1,66 @@
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+
+from PIL import Image
+
+from fontgen import cli, encode, glyphs
+from tests.helpers import font_path
+
+
+def run(*args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cli.main([font_path(), *args])
+    return code, out.getvalue()
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def path(self, name):
+        return os.path.join(self.dir.name, name)
+
+    def test_writes_a_valid_font_file(self):
+        code, out = run("--name", "5", "--out", self.path("font5.cpp"))
+        self.assertEqual(code, 0)
+        self.assertIn("bytes of flash", out)
+        self.assertIn("A new font: add to", out)  # font 5 is not in fonts.h
+        g = encode.glyphs_from_cpp(open(self.path("font5.cpp")).read(), "5", 33)
+        self.assertEqual(len(g), len(glyphs.CHARS))
+
+    def test_auto_size_cuts_nothing_and_fixed_size_warns(self):
+        _, out = run("--dry-run")
+        self.assertNotIn("cut at the top", out)
+        _, out = run("--dry-run", "--size", "80")
+        self.assertIn("cut at the top or bottom", out)
+
+    def test_only_and_previews(self):
+        code, out = run("--dry-run", "--only", "0123456789:", "--preview", self.path("p.png"),
+                        "--sheet", self.path("s.png"), "--sample", "12:34:56:78", "--threshold", "250")
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(self.path("font3.cpp")))
+        self.assertEqual(Image.open(self.path("p.png")).size[0], 32 * 30 + 28)
+        self.assertTrue(os.path.exists(self.path("s.png")))
+        self.assertIn("px wide, the display 128 px", out)
+
+    def test_empty_glyph_warning(self):
+        _, out = run("--dry-run", "--threshold", "255")
+        self.assertIn("no pixels at this threshold", out)
+
+    def test_known_font_gets_no_fonts_h_hint(self):
+        _, out = run("--name", "1", "--out", self.path("font1.cpp"))
+        self.assertNotIn("A new font", out)
+
+    def test_bad_arguments(self):
+        for args in (["--height", "7"], ["--height", "37"], ["--threshold", "300"], ["--size", "big"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    cli.parse_args([font_path(), *args])
+
+    def test_fonts_h_lines(self):
+        self.assertIn("static const uint8_t FONT4_HEIGHT = 20;", cli.fonts_h_lines("4", 20))
