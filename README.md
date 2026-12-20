@@ -26,11 +26,10 @@ The result is a clock that shows time, temperature, humidity and pressure. It lo
 6. [Controller wiring](#6-controller-wiring)
 7. [Firmware](#7-firmware)
 8. [Fonts and the font generator](#8-fonts-and-the-font-generator)
-9. [Proposal: load fonts without a firmware rebuild](#9-proposal-load-fonts-without-a-firmware-rebuild)
-10. [Tests](#10-tests)
-11. [Repository layout](#11-repository-layout)
-12. [Known issues and roadmap](#12-known-issues-and-roadmap)
-13. [Licenses](#13-licenses)
+9. [Tests](#9-tests)
+10. [Repository layout](#10-repository-layout)
+11. [Known issues](#11-known-issues)
+12. [Licenses](#12-licenses)
 
 ### Terms used in this document
 
@@ -96,7 +95,7 @@ On Linux, add yourself to the serial port group once: `sudo usermod -aG dialout 
 |---|---|---|
 | `setup` | `python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt` | Python tools |
 | `test` | `pio test -e native` (`firmware/`); `python -m unittest discover -s tests -t .` (`font-generator/`) | All unit tests |
-| `coverage` | `pio test -e coverage` + `gcovr …` ([10](#10-tests)); `coverage run -m unittest discover -s tests -t .` + `coverage report` | Tests with coverage and the CI thresholds; HTML in `firmware/coverage/` and `font-generator/htmlcov/` |
+| `coverage` | `pio test -e coverage` + `gcovr …` ([9](#9-tests)); `coverage run -m unittest discover -s tests -t .` + `coverage report` | Tests with coverage and the CI thresholds; HTML in `firmware/coverage/` and `font-generator/htmlcov/` |
 | `build` | `pio run -e esp8266mod -e upesy_wroom` (`firmware/`) | Both firmware images |
 | `upload ENV=…` | `pio run -e esp8266mod -t upload` (`firmware/`) | Build and flash |
 | `monitor ENV=…` | `pio device monitor -e esp8266mod` (`firmware/`) | Serial log |
@@ -203,14 +202,7 @@ The chips, passives and headers are on the top side. The top side is the back of
 |---|---|
 | ![PCB 3D back](docs/images/pcb-3d-back.png) | ![PCB 3D angle](docs/images/pcb-3d-angle.png) |
 
-| Item | Value |
-|---|---|
-| Outline | 60.34 × 43.15 mm |
-| Layers | 2 |
-| Digits per board | 24 (3 rows × 8) |
-| Chips per board | 3 × MAX7219 (U1, U2, U3) |
-| Chip chain inside the board | `DIN → U1 → U2 → U3 → DOUT` |
-| Source files | [`hardware/`](hardware/) |
+The chips are chained inside the board: `DIN → U1 → U2 → U3 → DOUT`. Source files: [`hardware/`](hardware/).
 
 ### 4.2 Schematic
 
@@ -378,8 +370,6 @@ Ringing on a `CLK` edge can count as two clock pulses. Then all data after that 
 | GND wire next to each signal wire, short cable between the rows | Smaller loop area, less noise pick-up. |
 | 5 V / GND wires to each board, C3 in place | Less supply drop and ground bounce when many segments change. |
 
-The firmware sends all control registers with every frame, so a corrupted register is repaired after max. 250 ms (see [7.3](#73-display-driver-api)).
-
 ### 4.10 Ordering the PCB
 
 1. Upload [`hardware/gerber.zip`](hardware/gerber.zip) to a PCB manufacturer.
@@ -433,7 +423,7 @@ The firmware sends data for 24 chips. A single board keeps the data of the last 
 | One module dark | Bad solder joint on the module | Reflow the 12 module pins. |
 | Image shifted by one board | Chain order differs from the firmware | Change the order of the boards or `encodeDigitPos()`. |
 | Random segments, flicker | 3.3 V logic, long wires, noise | Add a level shifter. Shorten wires. Add GND wires. |
-| One block brighter, darker, off or fully on | A corrupted control register (scan limit, intensity, shutdown, test) in one chip | The firmware repairs it with the next frame (max. 250 ms). If it happens often, improve the signals (see [4.9](#49-logic-levels)). |
+| One block brighter, darker, off or fully on | A corrupted control register (scan limit, intensity, shutdown, test) in one chip | Repaired by the next frame ([7.3](#73-display-driver-api)). If it happens often, improve the signals ([4.9](#49-logic-levels)). |
 | Brightness drops on far boards | Voltage drop on the power chain | Add power wires to each board. |
 
 ---
@@ -597,12 +587,11 @@ The main loop runs every 50 ms.
 
 | Period | Action |
 |---|---|
-| Every loop (50 ms) | Handle HTTP requests. Read the clock. |
+| Every loop (50 ms) | Handle HTTP requests. Read the clock. Apply a completed NTP sync if the time is valid. |
 | Every 250 ms (timer tick) | Draw the current view, send the frame (control registers + digits). On a new view or a new minute, start a transition. |
 | Every 40 ms, during a transition | The next transition frame (25 frames per second). The views wait until it ends. |
 | Every second | Read the sensors. Count view time. Set the day or night brightness. Save a time snapshot to RTC memory. |
 | End of view time | Go to the next view. |
-| Every loop | Check for a completed NTP sync. Set the clock only if the time is valid. |
 
 | View | Content | Font | Default duration |
 |---|---|---|---|
@@ -627,55 +616,21 @@ When the view changes, and on the clock view when the minute changes, the displa
 | Iris: a ring opens from the centre | ![iris](docs/images/transition-iris.gif) | 0.6 s |
 | Scramble: digits show random segments, then settle | ![scramble](docs/images/transition-scramble.gif) | 0.9 s |
 
-The images were made by the firmware's own transition code ([`lib/display/transition.cpp`](firmware/lib/display/transition.cpp)), compiled for the PC.
-
-| Cost | Value |
-|---|---|
-| RAM | 1.75 KB: the old view, the new view and the frame, 1 bit per pixel (576 B each) |
-| Flash | About 3.5 KB |
-| Time per frame | The pixels (integer maths, a hash for the random patterns) plus the usual frame send (about 12 ms at 500 kHz SPI); the main loop keeps serving the web pages between frames |
+The images were made by the firmware's own transition code ([`lib/display/transition.cpp`](firmware/lib/display/transition.cpp)), compiled for the PC. Cost: 1.75 KB of RAM (old view, new view and frame, 1 bit per pixel) and about 3.7 KB of flash. The main loop keeps serving the web pages between frames.
 
 ### 7.5 Build and flash
 
-Requirements: [PlatformIO](https://platformio.org/) (CLI or VS Code extension); setup on a new machine: [Quick start](#quick-start-set-up-a-clean-machine). The PlatformIO project is the `firmware/` folder: open that folder in VS Code, or run the commands in it (or `make upload` / `make monitor` in the repository root).
+The PlatformIO project is the `firmware/` folder. Setup and commands: [Quick start](#quick-start-set-up-a-clean-machine).
 
-| Environment | Board | Command |
-|---|---|---|
-| `esp8266mod` | ESP-12E, 4 MB flash | `pio run -e esp8266mod -t upload` |
-| `upesy_wroom` | ESP32 uPesy WROOM | `pio run -e upesy_wroom -t upload` |
-| `native` | PC (unit tests) | `pio test -e native` |
-
-```bash
-git clone https://github.com/asmalx/7-segment-display-clock.git
-cd 7-segment-display-clock/firmware  # the PlatformIO project
-pio run -e esp8266mod -t upload      # build and flash
-pio device monitor -e esp8266mod     # serial log (74880 baud)
-```
+| Environment | Board |
+|---|---|
+| `esp8266mod` | ESP-12E, 4 MB flash |
+| `upesy_wroom` | ESP32 uPesy WROOM |
+| `native`, `coverage` | PC (unit tests) |
 
 Library (installed by PlatformIO, version pinned): `adafruit/Adafruit BMP280 Library @ 2.6.8`. The AHT20 is read directly over I²C (`aht20-protocol.*`).
 
 ### 7.6 First start: Wi-Fi setup
-
-```mermaid
-sequenceDiagram
-    participant C as Clock
-    participant P as Phone / PC
-    participant R as Home router
-    C->>C: Read the stored networks (up to 4) from EEPROM
-    C->>C: Scan, try the stored networks found,<br/>strongest first, then the others (10 s each)
-    alt No network stored, found or connected
-        C->>C: Start access point "ClockSetup"<br/>(retry the stored networks in turn: 15 s every 2 min,<br/>not while a phone is connected)
-        P->>C: Connect to "ClockSetup" (password 11111111)
-        P->>C: Open http://192.168.4.1/
-        P->>C: Send SSID and password
-        C->>C: Save to EEPROM, restart
-    end
-    C->>R: Connect as station
-    C->>C: Start HTTP server and mDNS "clock.local"
-    P->>C: Open http://clock.local/
-```
-
-**Steps:**
 
 1. Power on the clock. The display shows `WiFi`.
 2. If no network is stored, the clock starts the access point `ClockSetup`.
@@ -702,7 +657,7 @@ While the setup access point runs, the display shows `Setup` for 5 s of every 30
 | None found or connected | Starts `ClockSetup` and tries the stored networks in turn (hidden ones too), 15 s each after a 2 min pause. When one connects, it restarts in station mode. |
 | Connection lost for 1 min | Tries the next stored network every 20 s until one connects. With one stored network, the system reconnects by itself. |
 
-The time continues in all cases: see [7.9](#79-time-keeping).
+The setup access point does not retry while a phone is connected to it (the scan would disconnect the phone). The time continues in all cases: see [7.9](#79-time-keeping).
 
 ### 7.7 Web endpoints
 
@@ -780,7 +735,6 @@ stateDiagram-v2
 | Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error reaches 0.5 s: at 20 ppm, once every 14 h. A step keeps the fraction of the second. Result (simulation test, 30 days without network): the time stays within 1.5 s, and the shown second within 1.75 s (the display steps in 250 ms); without the correction a 20 ppm clock is 52 s off. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. The start page shows it (`/api/status`: `driftPpm`, `driftHours`). |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
-| Wi-Fi lost at boot | The setup access point starts. The stored networks are retried in turn, 15 s each after a 2 min pause, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When one connects, the clock restarts in station mode (the time is kept) and syncs. |
 
 **Time zone.** Set it on the settings page (`http://clock.local/configure`). Choose from the list or type a POSIX TZ rule. It applies at once. The rule includes daylight saving time:
 
@@ -846,14 +800,7 @@ The generator converts a TTF/OTF font into this format, and shows how the font l
 
 ![font generator preview](docs/images/fontgen-preview.png)
 
-**Install** (Python 3.10 or later): `make setup` in the repository root ([Quick start](#quick-start-set-up-a-clean-machine)), or only the generator:
-
-```bash
-cd font-generator
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
-# the window needs Tkinter from the OS, for example: sudo apt install python3-tk
-```
+**Install:** `make setup` ([Quick start](#quick-start-set-up-a-clean-machine)). The window needs Tkinter from the OS (`python3-tk`).
 
 **Window:** `python main.py` (or `make font-window` in the repository root).
 
@@ -897,11 +844,7 @@ The window has a live preview, size and threshold sliders, **Fit size** and an *
 
 ### 8.4 Add a new font to the firmware
 
-1. Put the font file into [`fonts/`](fonts/), then make the font and look at the preview:
-   ```bash
-   cd font-generator
-   python main.py ../fonts/MyFont.ttf --name 3 --preview preview.png
-   ```
+1. Put the font file into [`fonts/`](fonts/), then run the generator with `--name 3 --preview preview.png` and look at the preview.
 2. A new number: the generator prints the lines for `firmware/lib/fonts/fonts.h` and `firmware/src/main.cpp`. Add them.
 3. Use the font in `main.cpp`, for example in `drawClock()`: `&font3` in place of `&font1`.
 4. Add the font to `firmware/test/test_font/test_font.cpp` (`checkFont`): the test checks that the offsets and the byte counts match.
@@ -926,31 +869,7 @@ Test the digits `0`–`9` and `:` first: the clock uses these characters most (`
 
 ---
 
-## 9. Proposal: load fonts without a firmware rebuild
-
-Today a font is C++ code: a new font needs the generator, a build and a USB upload. A possible next step (not implemented):
-
-```mermaid
-flowchart LR
-    A["TTF / OTF"] -- "python -m fontgen --format bin" --> B["font3.f7s<br/>header + offsets + bitmap"]
-    B -- "upload on http://clock.local/fonts" --> C["LittleFS<br/>(flash file system)"]
-    C -- "load at start" --> D["Font (RAM)"]
-    D --> E["settings page:<br/>font per view"]
-```
-
-| Part | Change |
-|---|---|
-| File format | The same data as `fontN.cpp`, as one binary file: magic, version, height, first and last character, `offsets[]`, `bitmap[]`. The generator writes it with a new `--format bin`. |
-| Storage | LittleFS in the free flash (the ESP8266 module has 4 MB, the firmware uses less than 0.5 MB). |
-| Upload | A web page `/fonts`: upload, list, delete. The file is checked (magic, sizes, offsets) before it is used. |
-| Firmware | `Font` reads from a RAM copy (a full font is 6–9 KB, the ESP8266 has approx. 40 KB free) instead of `PROGMEM`. The built-in fonts stay as the fallback. |
-| Settings | The font for the clock and for the values, on the settings page. |
-
-This keeps the generator as the one tool for fonts, and a new font needs only the web browser on the clock side.
-
----
-
-## 10. Tests
+## 9. Tests
 
 Unit tests use GoogleTest and run on the PC (`env:native`). No hardware and no Arduino framework are necessary.
 
@@ -1000,16 +919,15 @@ make coverage            # in the repository root: both modules, HTML in firmwar
 
 GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for each push to `main` and for each pull request:
 
-| Job | Command |
+| Job | What it runs |
 |---|---|
-| Unit tests and coverage | `make firmware-coverage`: `pio test -e coverage` (in `firmware/`), then a `gcovr` report of `firmware/lib/`. The job fails below 95 % of lines or 90 % of branches. The HTML report is kept as the artifact `coverage-report`; the summary is on the run page. |
-| Font generator | `make fontgen-coverage`: glyph size and placement, auto size, encoding (bit order, round trip), C++ file, display preview, command line. Fails below 95 % of lines (`.coveragerc`). |
-| Firmware build, ESP8266 | `pio run -e esp8266mod` in `firmware/` (the `firmware.bin` is kept as an artifact) |
-| Firmware build, ESP32 | `pio run -e upesy_wroom` in `firmware/` (the `firmware.bin` is kept as an artifact) |
+| Unit tests | `make firmware-coverage`: fails below 95 % of lines or 90 % of branches; the HTML report is kept as the artifact `coverage-report`. |
+| Font generator | `make fontgen-coverage`: fails below 95 % of lines. |
+| Firmware builds | `pio run` for `esp8266mod` and `upesy_wroom`; each `firmware.bin` is kept as an artifact. |
 
 ---
 
-## 11. Repository layout
+## 10. Repository layout
 
 ```text
 .
@@ -1045,30 +963,16 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 
 ---
 
-## 12. Known issues and roadmap
-
-### 12.1 Known issues
+## 11. Known issues
 
 | Area | Issue |
 |---|---|
 | Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. See [4.9](#49-logic-levels). |
-| Firmware | Pinned to the older ESP32 platform (Arduino-ESP32 2.x). The 3.x timer API is different. |
-| Firmware | ESP32 with Arduino-ESP32 2.x has a 32-bit `time_t`: the clock works until 2038-01-19. |
-
-### 12.2 Roadmap
-
-- [ ] Port to Arduino-ESP32 3.x (new timer API).
-- [x] 24 h sensor charts on the start page.
-- [x] Brightness control on the web page, with night dimming.
-- [x] Time zone setting in the web UI.
-- [ ] Brightness from a light sensor.
-- [ ] Level shifter and power input on the PCB.
-- [x] Export button in the font generator window.
-- [ ] Load fonts without a firmware rebuild (see [9](#9-proposal-load-fonts-without-a-firmware-rebuild)).
+| Firmware | Pinned to Arduino-ESP32 2.x (the 3.x timer API is different). There `time_t` is 32 bits: the ESP32 clock works until 2038-01-19. |
 
 ---
 
-## 13. Licenses
+## 12. Licenses
 
 | Part | License |
 |---|---|

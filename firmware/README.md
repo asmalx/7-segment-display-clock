@@ -11,7 +11,7 @@ PlatformIO project for the clock: ESP8266 (`esp8266mod`) or ESP32 (`upesy_wroom`
 | Command | Does |
 |---|---|
 | `pio test -e native` | Unit tests on the PC (needs `g++` or `clang++`) |
-| `pio test -e coverage` | The same with coverage data; report: main README, section 10 |
+| `pio test -e coverage` | The same with coverage data; report: main README, section 9 |
 | `pio run -e esp8266mod` | Build (ESP32: `-e upesy_wroom`) |
 | `pio run -e esp8266mod -t upload` | Build and flash |
 | `pio device monitor -e esp8266mod` | Serial log (74880 baud) |
