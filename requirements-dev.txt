@@ -1,0 +1,6 @@
+# Everything to build, test and measure this project locally (and in CI).
+# Install into a virtual environment: make setup (see README, Quick start).
+platformio==6.2.0
+gcovr==8.3
+coverage==7.6.10
+-r font-generator/requirements.txt

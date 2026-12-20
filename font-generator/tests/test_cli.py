@@ -1,6 +1,8 @@
 import contextlib
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -77,3 +79,12 @@ class CliTest(unittest.TestCase):
 
     def test_fonts_h_lines(self):
         self.assertIn("static const uint8_t FONT4_HEIGHT = 20;", cli.fonts_h_lines("4", 20))
+
+
+class MainPyTest(unittest.TestCase):
+    def test_main_py_with_arguments_is_the_command_line(self):
+        folder = Path(__file__).resolve().parents[1]
+        result = subprocess.run([sys.executable, "main.py", font_path(), "--dry-run", "--only", "0"],
+                                cwd=folder, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("bytes of flash", result.stdout)

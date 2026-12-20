@@ -117,7 +117,11 @@ class FontGeneratorApp:
             self.status.set(f"Error: {e}")
 
 
-if __name__ == "__main__":
+def run():
     root = tk.Tk()
     FontGeneratorApp(root)
     root.mainloop()
+
+
+if __name__ == "__main__":
+    run()
