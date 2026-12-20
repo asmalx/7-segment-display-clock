@@ -865,10 +865,12 @@ pio test -e native
 ```bash
 cd firmware
 pio test -e coverage
-gcovr --root . --filter lib/ --exclude lib/fonts/ --exclude-throw-branches --html-details coverage/index.html .pio/build/coverage
+mkdir -p coverage
+gcovr --root . --filter lib/ --exclude lib/fonts/ --exclude-throw-branches --exclude-unreachable-branches \
+      --html-details coverage/index.html --print-summary .pio/build/coverage
 ```
 
-Only `lib/` is measured: `src/` needs the Arduino core and is not built for the PC. So keep logic in `lib/`, and keep `src/` to the hardware and the glue. At the time of writing: approx. 99 % of lines, 97 % of branches.
+These are the flags that CI uses ([`ci.yml`](.github/workflows/ci.yml)). Only `lib/` is measured: `src/` needs the Arduino core and is not built for the PC. So keep logic in `lib/`, and keep `src/` to the hardware and the glue.
 
 | Group | Checks |
 |---|---|

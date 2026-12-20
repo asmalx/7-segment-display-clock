@@ -118,7 +118,6 @@ TEST(ConfigRecord, anyFlippedBitIsDetected)
     }
 }
 
-// settings saved by the firmware before the record format: struct at address 0
 TEST(ConfigRecord, tooShortBufferGivesDefaults)
 {
     StoredConfig rec = sealConfig(sample());
@@ -313,7 +312,7 @@ TEST(ConfigValidation, timeZone)
     EXPECT_FALSE(isValidTimeZone("~CET-1"));
     EXPECT_FALSE(isValidTimeZone("[CET-1"));
     EXPECT_FALSE(isValidTimeZone("{CET-1"));
-    EXPECT_FALSE(isValidTimeZone("CE"));             // too short
+    EXPECT_FALSE(isValidTimeZone("A1"));             // too short: 3 characters at least
     EXPECT_FALSE(isValidTimeZone(std::string(47, 'A').append("1").c_str())); // too long
 }
 
