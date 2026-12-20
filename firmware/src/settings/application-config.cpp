@@ -1,4 +1,4 @@
-#include "application-config.h"
+#include "settings/application-config.h"
 
 static_assert(sizeof(StoredConfig) <= 512, "settings record does not fit into EEPROM_SIZE");
 

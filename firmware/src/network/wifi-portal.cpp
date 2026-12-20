@@ -1,6 +1,6 @@
-#include "wifi-portal.h"
-#include "app-config.h"
-#include "dashboard-page.h"
+#include "network/wifi-portal.h"
+#include "config/app-config.h"
+#include "network/dashboard-page.h"
 
 // text from users (network names) must not become HTML
 static String htmlEscape(const String &in)
