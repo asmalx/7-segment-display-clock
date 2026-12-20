@@ -506,6 +506,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 |---|---|
 | Clock | Large `HH:MM` with font 1, centered. Wide times (such as `00:00`) use less spacing. Seconds bar on the bottom row. `--:--` while the time is unknown. |
 | Sensor views | Temperature, humidity and pressure with font 2. |
+| Transitions | An animated change when the view changes and when the clock's minute changes: one of 7 effects at random ([below](#transitions)). |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi | Up to 4 stored networks, the strongest one found is used. Access point with a web form on first start. |
 | Web UI | Start page with live values and 24 h charts, JSON API, log page. Settings page: time zone, brightness, night dimming, view durations. |
@@ -597,7 +598,8 @@ The main loop runs every 50 ms.
 | Period | Action |
 |---|---|
 | Every loop (50 ms) | Handle HTTP requests. Read the clock. |
-| Every 250 ms (timer tick) | Draw the current view, send the frame (control registers + digits). |
+| Every 250 ms (timer tick) | Draw the current view, send the frame (control registers + digits). On a new view or a new minute, start a transition. |
+| Every 40 ms, during a transition | The next transition frame (25 frames per second). The views wait until it ends. |
 | Every second | Read the sensors. Count view time. Set the day or night brightness. Save a time snapshot to RTC memory. |
 | End of view time | Go to the next view. |
 | Every loop | Check for a completed NTP sync. Set the clock only if the time is valid. |
@@ -610,6 +612,28 @@ The main loop runs every 50 ms.
 | 3 | `p` + pressure (hPa), `p--` if unknown | font 2 | 5 s |
 
 Change the durations on the settings page (`/configure`). A view with 0 seconds is not shown.
+
+#### Transitions
+
+When the view changes, and on the clock view when the minute changes, the display plays one of 7 effects, chosen at random (the same one can come again; the hardware random number generator seeds the choice at start-up). The effects only switch whole segments on and off: the chips can only dim the whole display.
+
+| Effect | | Length |
+|---|---|---|
+| Dissolve: segments switch in random order | ![dissolve](docs/images/transition-dissolve.gif) | 0.6 s |
+| Glitch: noise, one flash and a dark frame, then the noise fades | ![glitch](docs/images/transition-glitch.gif) | 0.5 s |
+| Roll: each digit column rolls up, left to right | ![roll](docs/images/transition-roll.gif) | 0.8 s |
+| Scanner: a lit bar sweeps across | ![scanner](docs/images/transition-scanner.gif) | 0.6 s |
+| Rain: the old pixels fall out, the new ones fall in | ![rain](docs/images/transition-rain.gif) | 1.3 s |
+| Iris: a ring opens from the centre | ![iris](docs/images/transition-iris.gif) | 0.6 s |
+| Scramble: digits show random segments, then settle | ![scramble](docs/images/transition-scramble.gif) | 0.9 s |
+
+The images were made by the firmware's own transition code ([`lib/display/transition.cpp`](firmware/lib/display/transition.cpp)), compiled for the PC.
+
+| Cost | Value |
+|---|---|
+| RAM | 1.75 KB: the old view, the new view and the frame, 1 bit per pixel (576 B each) |
+| Flash | About 3.5 KB |
+| Time per frame | The pixels (integer maths, a hash for the random patterns) plus the usual frame send (about 12 ms at 500 kHz SPI); the main loop keeps serving the web pages between frames |
 
 ### 7.5 Build and flash
 
@@ -970,6 +994,7 @@ make coverage            # in the repository root: both modules, HTML in firmwar
 | Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
 | Sensor history | Oldest-first order at every fill level and after wrap. |
 | View cycle | Each view lasts exactly its duration. |
+| Transitions | Every effect starts with the old view and ends with the new one in its duration; random choice (all effects come, repeats too), a seed changes the sequence; dissolve, glitch flash and dark frame, roll order, scanner bar, rain, iris centre, scramble keeps empty digits dark; `millis()` overflow; bitmap copy to and from the driver. |
 
 ### Continuous integration
 
@@ -1001,7 +1026,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   │   ├── web/                 Web server, pages, start page (HTML + script, in flash)
 │   │   └── settings/            Settings in EEPROM
 │   ├── lib/                     Hardware-independent code: no Arduino, tested on the PC
-│   │   ├── display/             Bitmap → segments, chain order, display size, font drawing
+│   │   ├── display/             Bitmap → segments, chain order, display size, font drawing, transitions
 │   │   ├── fonts/               The two built-in fonts (written by the font generator)
 │   │   ├── timekeeping/         Time validation, sync rules, drift measurement
 │   │   ├── sensing/             Sensor filter, AHT20 protocol, history buffer

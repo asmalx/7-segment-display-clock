@@ -4,6 +4,7 @@
 #include "config/board-config.h"
 
 #include "segment-display.h"
+#include "transition.h"
 #include "display/max7219driver.h"
 #include "bitmap-font.h"
 #include "fonts.h"
@@ -44,6 +45,14 @@ bool quickRestartPending = false; // the quick-restart count is not reset yet
 uint8_t lastSecond = 0;
 uint8_t lastQuarter = 0;
 
+// animated change between views (lib/display/transition.h)
+TransitionPlayer transition;
+PackedBitmap transitionFrame;
+uint32_t lastFrameMs = 0;
+const uint8_t NO_VIEW = 255, SETUP_HINT = 254;
+uint8_t shownView = NO_VIEW; // on the display now: a view, the setup hint or nothing yet
+int shownMinute = -1;        // the minute on the clock view, -1 while the time is unknown
+
 void drawView(const tm &t);
 void drawClock(const tm &t);
 void drawValue(const char *label, float value, bool decimals, const char *unit);
@@ -67,6 +76,12 @@ void setup()
   logger.initialize(Serial);
 
   config.initialize();
+
+#if defined(ESP32)
+  transition.addEntropy(esp_random());
+#else
+  transition.addEntropy(ESP.random());
+#endif
 
   bool forceSetup = false;
   const uint8_t restarts = countQuickRestart(readQuickRestarts(), forceSetup);
@@ -133,19 +148,56 @@ void loop()
       saveTimeSnapshot(timeKeeper.snapshot());
   }
 
+  // a transition runs at its own frame rate; the views wait until it ends
+  if (transition.active())
+  {
+    const uint32_t now = millis();
+    if (now - lastFrameMs >= TransitionPlayer::FRAME_MS)
+    {
+      lastFrameMs = now;
+      transition.frame(now, transitionFrame);
+      displayDriver.copyFrom(transitionFrame);
+      displayDriver.update();
+    }
+    delay(5);
+    return;
+  }
+
   // every 250 ms
   const uint8_t quarter = clk.event250millis();
   if (lastQuarter != quarter)
   {
     lastQuarter = quarter;
-    displayDriver.clear();
 
     // the setup access point runs: 5 s of every 30 s, ask to join ClockSetup
-    if (setupMode && millis() / 1000 % 30 < 5)
+    const uint8_t show = setupMode && millis() / 1000 % 30 < 5 ? SETUP_HINT : views.current();
+    const int minute = timeKeeper.isTimeKnown() ? t.tm_min : -1;
+
+    // a transition when the view changes, and on the clock view when the
+    // minute changes (also from "--:--" to the time)
+    const bool viewChanged = show != shownView && show < VIEW_COUNT && shownView < VIEW_COUNT;
+    const bool minuteChanged = show == VIEW_CLOCK && shownView == VIEW_CLOCK && minute != shownMinute;
+    const bool animate = viewChanged || minuteChanged;
+    if (animate)
+      displayDriver.copyTo(transition.from());
+
+    displayDriver.clear();
+    if (show == SETUP_HINT)
       displayDriver.putText("Setup", &font2, 0, 0, 3);
     else
       drawView(t);
+    shownView = show;
+    shownMinute = minute;
 
+    if (animate)
+    {
+      // a random effect, from the last frame on the display to the new one
+      displayDriver.copyTo(transition.to());
+      lastFrameMs = millis();
+      transition.start(lastFrameMs);
+      transition.frame(lastFrameMs, transitionFrame);
+      displayDriver.copyFrom(transitionFrame);
+    }
     displayDriver.update();
   }
   delay(50);

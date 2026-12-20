@@ -8,6 +8,7 @@
 #include "display-geometry.h"
 #include "font.h"
 #include "imax7219driver.h"
+#include "packed-bitmap.h"
 
 /*
 The display as a bitmap of 128 x 36 pixels (4 x 6 pixels per digit).
@@ -98,6 +99,10 @@ public:
 
     void putText(const char *str, IFont *font, uint8_t xPos, uint8_t yPos, uint8_t spacingPixels);
     void setPixel(uint8_t xPos, uint8_t yPos, bool set);
+
+    // the whole bitmap to and from 1 bit per pixel (for transitions)
+    void copyTo(PackedBitmap &out) const;
+    void copyFrom(const PackedBitmap &in);
 
     uint16_t displayPixelsWidth() { return pixelsWidth; }
 
