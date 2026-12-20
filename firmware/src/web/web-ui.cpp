@@ -118,7 +118,11 @@ void WebUi::handleWifi()
         }
         else
         {
-            error = addWifiNetwork(candidate, server.arg("s").c_str(), server.arg("p").c_str());
+            // both fields: a missing password must not save an open network
+            if (!server.hasArg("s") || !server.hasArg("p"))
+                error = "Incomplete form.";
+            else
+                error = addWifiNetwork(candidate, server.arg("s").c_str(), server.arg("p").c_str());
             done = "Saved '" + server.arg("s") + "'";
         }
         if (!error)
@@ -210,7 +214,7 @@ const char *WebUi::readSettingsForm(ApplicationConfigData &d)
 
     for (size_t i = 0; i < sizeof(NUMBER_ARGS) / sizeof(NUMBER_ARGS[0]); i++)
         if (!parseNumber(server.arg(NUMBER_ARGS[i]).c_str(), 255, *numberField(d, i)))
-            return "Numbers: whole numbers only.";
+            return "Numbers: whole numbers from 0 to 255.";
     return nullptr;
 }
 

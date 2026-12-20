@@ -476,6 +476,7 @@ flowchart TB
     max --> spi[("SPI bus")]
     env --> i2c[("I²C bus")]
     net --> cfg
+    net --> log
     web --> cfg
     web --> log
     cfg --> eeprom[("EEPROM")]
@@ -688,7 +689,7 @@ stateDiagram-v2
 |---|---|
 | Only valid time changes the clock | NTP results must be between 2024-01-01 and 2099-12-31 (UTC). Other values are rejected and counted. |
 | No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets it; only the drift correction steps it. |
-| Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error adds up to 1 s: at 20 ppm, once every 14 h. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. `/status` shows it. |
+| Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error adds up to 1 s: at 20 ppm, once every 14 h. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. The start page shows it (`/api/status`: `driftPpm`, `driftHours`). |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
 | Wi-Fi lost at boot | The setup access point starts. The stored networks are retried in turn, 15 s each after a 2 min pause, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When one connects, the clock restarts in station mode (the time is kept) and syncs. |
