@@ -4,91 +4,75 @@
 #include "font.h"
 #include <stdint.h>
 #include <stdbool.h>
-#include <pgmspace.h> // Required for PROGMEM operations
+#include "pgm-compat.h"
 
 /*
-TODO: fix description
-Fonts and their interface are located here.
-Fonts are represented by bitmap for each ASCII symbol,
-vertically encoded into byte array with metadata.
+Bitmap fonts in flash memory.
 
-fontBitmap is uint8 array[ASCII_LENGTH]
-fontOffsets is uint16 array[ASCII_LENGTH+1]
+Each symbol is a bitmap of `height` rows and W columns, stored column by
+column (top to bottom, then left to right), 8 pixels per byte, LSB first:
 
-Example is given below:
+    pixel (row i, column j) = bit (p % 8) of byte (p / 8), p = i + j * height
 
-// Font data (pixel values for each character)
-const uint8_t font1Data[] PROGMEM = {
-    0x00, 0x11, ..., 0x22,       // Data for '!' (28 bytes)
-    0x33, 0xff, ..., 0x44,       // Data for '"' (48 bytes)
-    .....................
-};
+The last byte of a symbol is padded with zero bits, so
+    bytes = ceil(height * W / 8)   and   W = bytes * 8 / height.
+The second formula is exact only for height >= 8 (less than one column of
+padding). A symbol with 0 bytes is empty (width 0).
 
-const uint8_t font1SymbolHeight 32; // height of char in pixels
+`offsets` has one entry per symbol plus one end entry:
 
-// Metadata: Start index and length for each character
-const uint16_t fontOffsets1[] PROGMEM = {
-    0,      // 0, char '!', starts at index 0, len 28
-    28,     // 1, char '"', starts at index 28, len 48
-    ................................................
-    5676,   // end of array.
+    const uint16_t fontOffsets1[] PROGMEM = {
+        0,      // char '!', 29 bytes
+        29,     // char '"', 54 bytes
+        ...
+        8887,   // end of array = size of the bitmap
     };
+
+The symbols are the printable ASCII characters '!' .. lastChar. A space and
+characters without a symbol are drawn empty, SPACE_WIDTH_DIVISOR of the
+height wide.
 */
-
 class Font : public IFont {
-private:
-    static constexpr char ASCII_START = '!'; // First character in the ASCII_CHARS array
-
-    const uint8_t* bitmap;    // Bitmap stored in flash memory
-    const uint16_t* metadata; // Metadata stored in flash memory
-
-        uint8_t symbolsHeight;
-
-    /*
-     * Retrieves the starting index of the character in the bitmap array.
-     */
-    uint16_t getIndexOfChar(char c)
-    {
-        return pgm_read_word(&metadata[c - ASCII_START]);
-    }
-
-    /*
-     * Retrieves the number of bytes required to store the character in the bitmap.
-     */
-    uint8_t getBytesLengthOfChar(char c)
-    {
-        return pgm_read_word(&metadata[c - ASCII_START + 1]) - pgm_read_word(&metadata[c - ASCII_START]);
-    }
-
 public:
+    static constexpr char FIRST_CHAR = '!';
+    static constexpr char LAST_CHAR = '~';
+    static constexpr uint8_t SPACE_WIDTH_DIVISOR = 4;
 
-    Font(const uint8_t *encodedBitmap, const uint16_t *fontMetadata, uint8_t symbolHeightPixels)
-        : bitmap(encodedBitmap), metadata(fontMetadata), symbolsHeight(symbolHeightPixels) {}
+    Font(const uint8_t *bitmap, const uint16_t *offsets, uint8_t symbolHeightPixels, char lastChar = LAST_CHAR)
+        : bitmap(bitmap), offsets(offsets), symbolsHeight(symbolHeightPixels), lastChar(lastChar) {}
 
-    /*
-    Width of symbol in pixels
-    */
+    // true if the font has a bitmap for c
+    bool hasSymbol(char c) const;
+
+    // width of the symbol in pixels
     uint8_t getSymbolWidth(char c) override;
 
-    
     uint8_t getSymbolsHeight(char c) override;
 
     /*
-    - xPos, yPos - position of left top corner of text
-    - xMax, yMax - max indexes of display (from 0)
-    - arr is array[H * W], so H >= yMax, W >= xMax, rows-by-rows, flattened matrix
+    Draws the symbol with its top left corner at (xPos, yPos) into arr.
+    - xMax, yMax: largest column and row index of arr (inclusive)
+    - arr: (yMax + 1) rows of (xMax + 1) pixels, row by row
+    Pixels outside arr are cut off.
 
-    returns false, if symbol didn't fit into bitmap buffer
+    Returns true if the whole symbol fits into arr.
     */
     bool drawSymbol(char c, uint8_t xPos, uint8_t yPos, uint8_t xMax, uint8_t yMax, uint8_t *arr) override;
 
-    ~Font() override;
-};
+private:
+    const uint8_t *bitmap;    // in flash
+    const uint16_t *offsets;  // in flash
+    uint8_t symbolsHeight;
+    char lastChar;
 
+    uint16_t symbolStart(char c) const;
+    uint16_t symbolBytes(char c) const;
+};
 
 extern const uint8_t fontBitmap1[], fontBitmap2[];
 extern const uint16_t fontOffsets1[], fontOffsets2[];
 
-
+// sizes of the bitmaps, to check them against the offsets
+extern const uint16_t fontBitmap1Size, fontBitmap2Size;
 
 #endif // FONTS_H

@@ -439,7 +439,7 @@ The BMP280 also uses its hardware oversampling (×16) and IIR filter (×16).
 
 | Feature | Details |
 |---|---|
-| Clock | Large `HH:MM` with font 1. Seconds bar on the bottom row. `--:--` while the time is unknown. |
+| Clock | Large `HH:MM` with font 1, centered. Wide times (such as `00:00`) use less spacing. Seconds bar on the bottom row. `--:--` while the time is unknown. |
 | Sensor views | Temperature, humidity and pressure with font 2. |
 | Time sync | NTP (`pool.ntp.org`) in the background, with daylight saving time. A timer keeps the time between syncs and without Wi-Fi. The time survives software resets. |
 | Wi-Fi setup | Access point with a web form on first start. |
@@ -687,7 +687,7 @@ stateDiagram-v2
 
 ![font2](docs/images/font2-charset.png)
 
-> The fonts have no glyph for the space character (`' '`). Do not put spaces in text for `putText()`. Use a pixel offset instead.
+> The fonts have no glyph for the space character (`' '`). A space, and any character without a glyph, is drawn empty and H / 4 pixels wide.
 
 ### 8.2 Font data format
 
@@ -712,7 +712,9 @@ pixel(i, j) = bit (i + j*H) % 8 of byte  start + (i + j*H) / 8
 | `fontOffsetsN[]` | `uint16_t`, `PROGMEM`, 95 entries | Start index of each glyph. The last entry is the total size. |
 
 - Glyph index: `c - '!'`.
-- Glyph width: `(offset[k+1] - offset[k]) * 8 / H` (rounded down).
+- The last byte of a glyph is padded with zero bits: `bytes = ceil(H * W / 8)`.
+- Glyph width: `(offset[k+1] - offset[k]) * 8 / H` (rounded down). This is exact for `H >= 8`.
+- A glyph with 0 bytes is empty.
 - The height `H` is a constructor parameter: `Font(fontBitmap1, fontOffsets1, 33)`.
 
 ### 8.3 Font generator (`font2bitmap/`)
@@ -725,7 +727,7 @@ The tools convert any TTF/OTF font into this format.
 | `window.py` | GUI layout. |
 | `font_transform.py` | `render_char()`: renders one glyph at a fixed height. `pack_bitmaps()`: preview sheet. |
 | `encoding.py` | `toVerticalEncodedBitmap()`: packs a glyph into the column format. |
-| `codegen.py` | Old C code generator (see note below). |
+| `codegen.py` | `generate_C_code()`: C code export in the firmware format. |
 | `UART-7seg.ipynb` | Main workbench: font tests, **C code export**, UART demos. |
 | `UART.ipynb` | Earlier version of the workbench. |
 
@@ -765,17 +767,19 @@ python3 main.py
 1. Open `font2bitmap/UART-7seg.ipynb` in Jupyter.
 2. Run the cells in **Font transform**, **Bitmap generator from fonts** and **Encoding**.
 3. Set `font_path` to your font file.
-4. In **Parsing to C arr**, run:
+4. Run:
    ```python
+   import codegen
    bitmaps = [render_char(c, font_path, <size>, 0, 33) > 127 for c in ASCII_CHARS]
-   print(generate_C_code(ASCII_CHARS, bitmaps))
+   bitmap_code, offsets_code = codegen.generate_C_code(ASCII_CHARS, bitmaps, name="3")
+   print(bitmap_code); print(offsets_code)
    ```
-5. Copy the output into `src/fonts.cpp`. Rename `fontData` → `fontBitmap3` and `fontOffsets` → `fontOffsets3`.
-6. In `src/fonts.h`, add `extern const uint8_t fontBitmap3[];` and `extern const uint16_t fontOffsets3[];`.
+5. Copy the output into `src/fonts.cpp` and add `const uint16_t fontBitmap3Size = sizeof(fontBitmap3);`.
+6. In `src/fonts.h`, add `fontBitmap3`, `fontOffsets3` and `fontBitmap3Size` to the `extern` lines.
 7. In `src/main.cpp`, add `Font font3 = Font(fontBitmap3, fontOffsets3, 33);`.
 8. Make sure the font fits in flash. A 33 px font needs approx. 6–9 KB.
 
-> Use the `generate_C_code()` function from the notebook. The version in `codegen.py` writes `fontOffsets[][2]` (start, length). The firmware needs a flat `uint16_t` offsets array.
+> Add the new font to `test/test_font/test_font.cpp` (`checkFont`): it checks that the offsets and the byte counts match.
 
 ### 8.5 Choosing a font
 
@@ -842,6 +846,7 @@ pio test -e native
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
 | Settings record | Blank and damaged EEPROM, any flipped bit, old format migration, SSID/password/coordinate checks. |
 | Log history | Order, capacity, whole-line dropping, lines longer than the buffer. |
+| Fonts | Pixel order, last row and column, cut at the edges, "fits" result, space and non-ASCII, real font tables, every clock time fits. |
 
 ### Continuous integration
 
@@ -865,6 +870,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   ├── max7219driver.*          SPI driver for the MAX7219 chain
 │   ├── imax7219driver.h         Driver interface (for mocks)
 │   ├── font.h, fonts.*          Font interface and the two built-in fonts
+│   ├── pgm-compat.h             Flash access, also on the PC (tests)
 │   ├── clock.*                  250 ms timer clock (UTC)
 │   ├── time-keeper.*            Time validation and sync rules (no Arduino dependency)
 │   ├── ntp-time-source.*        Background SNTP
@@ -904,7 +910,6 @@ python3 docs/make_images.py .
 
 | Area | Issue |
 |---|---|
-| Fonts | `drawSymbol()` returns the wrong "fits" value and does not draw the last row and column. A space or non-ASCII character reads outside the font table. |
 | Hardware | No level shifter on the board. 3.3 V logic is below the MAX7219 input-high minimum. |
 
 ### 12.2 Roadmap

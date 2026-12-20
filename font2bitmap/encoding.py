@@ -53,7 +53,12 @@ def toVerticalEncodedBitmap(bitmap) -> VerticalEncodedBitmap:
                 bk = 0
                 enc_bytes.append(b & 255)
                 b = 0
-            
+
+    # last partial byte (padded with zero bits): without it up to 7 pixels
+    # are lost and the firmware computes the width one column too small
+    if bk > 0:
+        enc_bytes.append(b & 255)
+
     return VerticalEncodedBitmap(w, h, enc_bytes)
             
     
