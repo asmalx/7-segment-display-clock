@@ -15,3 +15,6 @@ fonts/*
 # Local originals (cleaned copies live in hardware/ and docs/images/)
 /Schematic&pcb/
 /PXL_*.jpg
+
+# coverage report (firmware/coverage/)
+firmware/coverage/

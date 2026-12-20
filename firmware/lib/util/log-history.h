@@ -53,11 +53,9 @@ private:
     // removes at least `bytes` from the start, cut at a line end if possible
     void dropOldest(size_t bytes)
     {
-        size_t cut = bytes;
+        size_t cut = bytes; // <= length: a line is never longer than CAPACITY
         while (cut < length && buffer[cut - 1] != '\n')
             cut++;
-        if (cut > length)
-            cut = length;
 
         for (size_t i = cut; i <= length; i++) // includes the terminating 0
             buffer[i - cut] = buffer[i];
