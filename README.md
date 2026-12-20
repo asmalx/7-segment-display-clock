@@ -16,6 +16,8 @@ The result is a clock that shows time, temperature, humidity and pressure. It lo
 
 ## Contents
 
+- [Quick start: set up a clean machine](#quick-start-set-up-a-clean-machine)
+
 1. [Key numbers](#1-key-numbers)
 2. [How it works](#2-how-it-works)
 3. [Gallery](#3-gallery)
@@ -40,6 +42,70 @@ The result is a clock that shows time, temperature, humidity and pressure. It lo
 | **Virtual pixel** | One cell of the 128 × 36 bitmap that the firmware draws into. |
 | **Live pixel** | A virtual pixel that maps to a real segment. 8 of every 24 virtual pixels are live. |
 | **Chain** | All 24 MAX7219 chips connected in series on one SPI bus. |
+
+---
+
+## Quick start: set up a clean machine
+
+The repository has two modules. Each one runs on a PC without the clock hardware:
+
+| Module | Folder | What runs locally |
+|---|---|---|
+| Firmware | [`firmware/`](firmware/) | Unit tests (on the PC), coverage, the build for both boards, upload, the serial log. |
+| Font generator | [`font-generator/`](font-generator/) | Window and command line, tests, coverage. |
+
+**1. Install the base tools** (once):
+
+| System | Command |
+|---|---|
+| Ubuntu / Debian | `sudo apt install git python3 python3-venv python3-tk build-essential make` |
+| macOS | `xcode-select --install` (git, make, C++ compiler); Python 3.10+ from python.org or `brew install python python-tk` |
+| Windows | [Git](https://git-scm.com/), [Python 3.10+](https://www.python.org/) (with Tkinter); for the unit tests a C++ compiler (MinGW-w64), or use WSL with the Ubuntu line |
+
+The compiler (`g++` or `clang++`) is only for the unit tests: they run on the PC. The boards' compilers are downloaded by PlatformIO.
+
+**2. Get the code and the Python tools** (PlatformIO, gcovr, coverage, numpy, Pillow: versions in [`requirements-dev.txt`](requirements-dev.txt), the same as in CI):
+
+```bash
+git clone https://github.com/asmalx/7-segment-display-clock.git
+cd 7-segment-display-clock
+make setup                 # makes .venv/ and installs requirements-dev.txt
+```
+
+Without `make`: `python3 -m venv .venv`, then `.venv/bin/pip install -r requirements-dev.txt` (Windows: `.venv\Scripts\pip`).
+
+**3. Check that everything works:**
+
+```bash
+make test                  # 148 firmware tests on the PC + the font generator tests
+make build                 # firmware for ESP8266 and ESP32 (the first build downloads the toolchains)
+```
+
+**4. Flash the clock** (USB-serial adapter, see [7.5](#75-build-and-flash)):
+
+```bash
+make upload                # ESP8266; ESP32: make upload ENV=upesy_wroom
+make monitor               # serial log, 74880 baud
+```
+
+On Linux, add yourself to the serial port group once: `sudo usermod -aG dialout $USER` (log in again).
+
+**All commands:**
+
+| `make …` | Plain command (in the folder) | Does |
+|---|---|---|
+| `setup` | `python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt` | Python tools |
+| `test` | `pio test -e native` (`firmware/`); `python -m unittest discover -s tests -t .` (`font-generator/`) | All unit tests |
+| `coverage` | `pio test -e coverage` + `gcovr …` ([10](#10-tests)); `coverage run -m unittest discover -s tests -t .` + `coverage report` | Tests with coverage and the CI thresholds; HTML in `firmware/coverage/` and `font-generator/htmlcov/` |
+| `build` | `pio run -e esp8266mod -e upesy_wroom` (`firmware/`) | Both firmware images |
+| `upload ENV=…` | `pio run -e esp8266mod -t upload` (`firmware/`) | Build and flash |
+| `monitor ENV=…` | `pio device monitor -e esp8266mod` (`firmware/`) | Serial log |
+| `font FONT=… ARGS="…"` | `python main.py ../fonts/MyFont.ttf --name 3` (`font-generator/`) | Font generator, command line ([8.3](#83-font-generator-font-generator)) |
+| `font-window` | `python main.py` (`font-generator/`) | Font generator, window |
+| `check` | `coverage` + `build` | What CI checks |
+| `clean` | | Removes build and coverage output |
+
+**VS Code:** install the *PlatformIO IDE* extension and open the `firmware/` folder (not the repository root): Build, Upload, Monitor and Test are then in the PlatformIO toolbar. `make` can use the PlatformIO of the extension: `make PIO=~/.platformio/penv/bin/pio test`.
 
 ---
 
@@ -109,7 +175,7 @@ flowchart LR
 
 ## 3. Gallery
 
-The images were made by a display simulator with the real fonts and the same pixel-to-segment mapping as the firmware. For your own font, `cd font-generator && python -m fontgen ../fonts/MyFont.ttf --dry-run --preview preview.png` makes the same kind of image (see [8.3](#83-font-generator-font-generator)).
+The images were made by a display simulator with the real fonts and the same pixel-to-segment mapping as the firmware. For your own font, `cd font-generator && python main.py ../fonts/MyFont.ttf --dry-run --preview preview.png` makes the same kind of image (see [8.3](#83-font-generator-font-generator)).
 
 **Clock view (firmware, second 42):**
 
@@ -547,7 +613,7 @@ Change the durations on the settings page (`/configure`). A view with 0 seconds 
 
 ### 7.5 Build and flash
 
-Requirements: [PlatformIO](https://platformio.org/) (CLI or VS Code extension). The PlatformIO project is the `firmware/` folder: open that folder in VS Code, or run the commands in it.
+Requirements: [PlatformIO](https://platformio.org/) (CLI or VS Code extension); setup on a new machine: [Quick start](#quick-start-set-up-a-clean-machine). The PlatformIO project is the `firmware/` folder: open that folder in VS Code, or run the commands in it (or `make upload` / `make monitor` in the repository root).
 
 | Environment | Board | Command |
 |---|---|---|
@@ -556,10 +622,10 @@ Requirements: [PlatformIO](https://platformio.org/) (CLI or VS Code extension). 
 | `native` | PC (unit tests) | `pio test -e native` |
 
 ```bash
-git clone <repo-url>
-cd <repo>/firmware                   # the PlatformIO project
+git clone https://github.com/asmalx/7-segment-display-clock.git
+cd 7-segment-display-clock/firmware  # the PlatformIO project
 pio run -e esp8266mod -t upload      # build and flash
-pio device monitor -b 74880          # serial log
+pio device monitor -e esp8266mod     # serial log (74880 baud)
 ```
 
 Library (installed by PlatformIO, version pinned): `adafruit/Adafruit BMP280 Library @ 2.6.8`. The AHT20 is read directly over I²C (`aht20-protocol.*`).
@@ -756,19 +822,21 @@ The generator converts a TTF/OTF font into this format, and shows how the font l
 
 ![font generator preview](docs/images/fontgen-preview.png)
 
-**Install** (Python 3.10 or later):
+**Install** (Python 3.10 or later): `make setup` in the repository root ([Quick start](#quick-start-set-up-a-clean-machine)), or only the generator:
 
 ```bash
 cd font-generator
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-# the window (optional) needs Tkinter from the OS, for example: sudo apt install python3-tk
+# the window needs Tkinter from the OS, for example: sudo apt install python3-tk
 ```
 
-**Command line:**
+**Window:** `python main.py` (or `make font-window` in the repository root).
+
+**Command line:** `python main.py FONT [options]` (the same as `python -m fontgen`; `make font FONT=… ARGS="…"` in the repository root):
 
 ```bash
-python -m fontgen ../fonts/MyFont.ttf --name 3 --preview preview.png
+python main.py ../fonts/MyFont.ttf --name 3 --preview preview.png
 ```
 
 | Option | Default | Effect |
@@ -786,11 +854,7 @@ python -m fontgen ../fonts/MyFont.ttf --name 3 --preview preview.png
 
 The generator reports the flash size, the widest glyph, cut glyphs, glyphs without pixels at this threshold, and a sample that is wider than the display.
 
-**Window** (live preview, size and threshold sliders, **Export C++** button):
-
-```bash
-python -m fontgen.gui
-```
+The window has a live preview, size and threshold sliders, **Fit size** and an **Export C++** button.
 
 **Vertical placement:**
 
@@ -812,7 +876,7 @@ python -m fontgen.gui
 1. Put the font file into [`fonts/`](fonts/), then make the font and look at the preview:
    ```bash
    cd font-generator
-   python -m fontgen ../fonts/MyFont.ttf --name 3 --preview preview.png
+   python main.py ../fonts/MyFont.ttf --name 3 --preview preview.png
    ```
 2. A new number: the generator prints the lines for `firmware/lib/fonts/fonts.h` and `firmware/src/main.cpp`. Add them.
 3. Use the font in `main.cpp`, for example in `drawClock()`: `&font3` in place of `&font1`.
@@ -877,10 +941,10 @@ The tested code depends only on interfaces. Test doubles replace the hardware:
 
 ```bash
 cd firmware
-pio test -e native
+pio test -e native       # or in the repository root: make firmware-test
 ```
 
-**Coverage.** `env:coverage` runs the same tests with `--coverage`. Make a report with [gcovr](https://gcovr.com/):
+**Coverage** (`make coverage` in the repository root runs all of the below, for both modules). `env:coverage` runs the same tests with `--coverage`. Make a report with [gcovr](https://gcovr.com/):
 
 ```bash
 cd firmware
@@ -947,8 +1011,10 @@ GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for e
 │   │   ├── settings/            Settings record, defaults, checksum, migration, input checks
 │   │   └── util/                Log buffer, view rotation
 │   └── test/                    GoogleTest unit tests (env:native)
-├── .github/workflows/ci.yml     CI: unit tests and firmware builds
-├── font-generator/              Font generator (Python): fontgen/ package, tests/, requirements.txt
+├── .github/workflows/ci.yml     CI: unit tests, coverage and firmware builds
+├── Makefile                     All local commands (make help)
+├── requirements-dev.txt         Python tools for local work and CI (pinned)
+├── font-generator/              Font generator (Python): main.py, fontgen/ package, tests/
 ├── fonts/                       Put your TTF/OTF files here (not included)
 ├── hardware/                    Schematic PDF, Gerber files, BOM
 └── docs/images/                 Images for this README
