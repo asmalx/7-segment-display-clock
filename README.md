@@ -601,7 +601,8 @@ While the setup access point runs, the display shows `Setup` for 5 s of every 30
 
 **Add a network while a known network is in range** (two ways):
 - Open `http://clock.local/wifi` on the known network.
-- Or power the clock off and on **3 times**, each time within 10 s of the start. The display shows `Setup` and the clock starts `ClockSetup` without connecting. The stored networks are tried again after 10 min, or after a restart.
+- Or power the clock off and on **3 times** in a row, each time within 10 s of switching it on (or before it shows the time, while it is still connecting). The display shows `Setup` and the clock starts `ClockSetup` without connecting. The stored networks are tried again after 10 min, or after a restart.
+  The count is a small file in the flash file system (LittleFS), not in the settings: cutting the power while it is written cannot damage the settings.
 
 **More networks:** the clock stores up to 4 networks, for example home, office and a phone hotspot. Add or remove them on `http://clock.local/wifi`, or on the setup page of `ClockSetup`.
 
@@ -646,7 +647,6 @@ The settings are one record with a header and a checksum at its end:
 | 176 | 3 × 97 | Wi-Fi networks 2–4: SSID (33) and password (64); an empty SSID is a free place | v5 |
 | 467 | 1 | (padding) | |
 | 468 | 4 | Checksum (FNV-1a over all bytes before it) | |
-| 511 | 1 | Quick power-cycle counter (outside the record) | |
 | — | 512 | Reserved EEPROM size | |
 
 New fields are only added at the end. A record from version 2 on is read by its size: an older, shorter record keeps its fields, and the new fields get their defaults ([`firmware/lib/settings/settings-defaults.h`](firmware/lib/settings/settings-defaults.h)). Then it is rewritten once in the current format.
@@ -687,7 +687,7 @@ stateDiagram-v2
 |---|---|
 | Only valid time changes the clock | NTP results must be between 2024-01-01 and 2099-12-31 (UTC). Other values are rejected and counted. |
 | No Wi-Fi: no change | Without a completed NTP sync, the clock runs on. Nothing resets it; only the drift correction steps it. |
-| Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error reaches 0.5 s: at 20 ppm, once every 14 h. A step keeps the fraction of the second. Result (simulation test, 30 days without network): the shown time stays within 1.5 s; without the correction a 20 ppm clock is 52 s off. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. The start page shows it (`/api/status`: `driftPpm`, `driftHours`). |
+| Drift correction | Each NTP sync also measures how fast the clock runs, over a baseline of 12–72 h (network delay is then below 1 ppm). While the time is known, the clock is stepped by 1 s each time the error reaches 0.5 s: at 20 ppm, once every 14 h. A step keeps the fraction of the second. Result (simulation test, 30 days without network): the time stays within 1.5 s, and the shown second within 1.75 s (the display steps in 250 ms); without the correction a 20 ppm clock is 52 s off. The rate is stored in EEPROM when it changes by 2 ppm or more, and used after a restart until a new measurement exists. The start page shows it (`/api/status`: `driftPpm`, `driftHours`). |
 | No blocking | SNTP runs in the background. The main loop never waits for the network. |
 | Software resets | Each second, a snapshot (with checksum) goes to RTC memory. After a crash, watchdog reset or software restart, the time comes back from it. After power-on, the reset button or a firmware upload it is not used: the chip may have been stopped for any time. |
 | Wi-Fi lost at boot | The setup access point starts. The stored networks are retried in turn, 15 s each after a 2 min pause, but not while a phone is connected to the setup access point (the retry scan would disconnect it). When one connects, the clock restarts in station mode (the time is kept) and syncs. |
@@ -899,7 +899,7 @@ These are the flags that CI uses ([`ci.yml`](.github/workflows/ci.yml)). Only `l
 | Digit addressing | Every digit has its own buffer index. Board and chip order follow the schematic. |
 | Pixel encoding | Each live pixel lights one segment. Other pixels are ignored. Text advances by width + spacing. |
 | Time keeping | No network: the clock never changes. Invalid NTP results are rejected. Snapshot checksum and range. `millis()` overflow. The NTP fraction of the second goes to the clock; drift steps keep it. |
-| Offline accuracy | A simulated oscillator at −35 to +120 ppm: with a stored or a measured (2 days of hourly syncs) drift, the time stays within 1.5 s for 30 days. |
+| Offline accuracy | A simulated oscillator at −35 to +120 ppm: with a stored or a measured (2 days of hourly syncs) drift, the time stays within 1.5 s for 30 days (plus up to 250 ms on the display, which steps in quarters of a second). |
 | Sensor filter | NaN, negative and out-of-range values rejected. Spikes removed. Real changes accepted. Unknown after repeated failures. |
 | Settings record | Blank and damaged EEPROM, any flipped bit, shorter records from older versions, UTF-8 SSID up to 32 bytes, password and settings checks. |
 | Quick restarts | The third quick start forces setup; a normal start resets the count; a new chip counts from 1. |

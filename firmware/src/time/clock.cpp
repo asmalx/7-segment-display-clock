@@ -69,7 +69,7 @@ int64_t HardwareClock::runningUs() {
 }
 
 // The quarter counter gets the fraction of the second, so the next second
-// starts within 250 ms of the true one (before: up to 1 s late).
+// starts within 250 ms of the true one.
 void HardwareClock::setEpoch(time_t utc, uint32_t micros) {
     CLOCK_LOCK();
     epoch = utc;
@@ -78,7 +78,6 @@ void HardwareClock::setEpoch(time_t utc, uint32_t micros) {
 }
 
 // Keeps the quarter counter: a drift step moves exactly whole seconds.
-// (A step with setEpoch() lost 0.375 s on average.)
 void HardwareClock::stepEpoch(int32_t seconds) {
     CLOCK_LOCK();
     epoch += seconds;

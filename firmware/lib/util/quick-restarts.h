@@ -6,7 +6,7 @@
 Three quick power cycles start the Wi-Fi setup access point, also when a
 stored network is in range: so a new network can be added without one.
 
-A byte that survives power loss counts the starts. The application stores
+A file that survives power loss counts the starts. The application stores
 countQuickRestart()'s result at startup and 0 after QUICK_RESTART_MS of
 running, so only starts that follow each other quickly add up.
 */

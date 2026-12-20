@@ -300,6 +300,7 @@ TEST_F(TimeKeeperTest, noCorrectionWhileTheTimeIsUnknown)
     clock.running = 100000LL * 1000000;
     keeper.loop(0);
     EXPECT_EQ(clock.sets, 0);
+    EXPECT_EQ(clock.steps, 0); // drift steps too
 }
 
 TEST_F(TimeKeeperTest, ownEstimateReplacesTheStoredDrift)
@@ -468,8 +469,10 @@ TEST(OfflineAccuracy, measuredDriftKeepsTheTimeFor30Days)
     ntp.due = true;
     keeper.loop(0);
     ASSERT_TRUE(keeper.driftEstimate().hasEstimate());
-    EXPECT_NEAR(keeper.driftPpm(), 37.0, 0.5);
-    EXPECT_LT(worstOfflineError(clock, keeper, 30), 1.6); // 0.5 ppm left: +0.1 s in 30 days
+    // the simulated sync has no network delay, so the estimate is almost exact;
+    // each 0.1 ppm left would add 0.26 s in 30 days
+    EXPECT_NEAR(keeper.driftPpm(), 37.0, 0.05);
+    EXPECT_LT(worstOfflineError(clock, keeper, 30), 1.6);
 }
 
 /*
